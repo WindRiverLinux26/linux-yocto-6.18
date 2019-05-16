@@ -77,7 +77,7 @@ static struct cvm_mmc_cr_type cvm_mmc_cr_types[] = {
 	{1, 1},		/* CMD18 */
 	{2, 1},		/* CMD19 */
 	{2, 1},		/* CMD20 */
-	{1, 1},		/* CMD21 */
+	{0, 0},		/* CMD21 */
 	{0, 0},		/* CMD22 */
 	{0, 1},		/* CMD23 */
 	{2, 1},		/* CMD24 */
@@ -205,6 +205,9 @@ static bool ddr_cmd_taps;
 module_param(ddr_cmd_taps, bool, 0644);
 MODULE_PARM_DESC(ddr_cmd_taps, "reduce cmd_out_taps in DDR modes, as before");
 
+/* Tuning is used in multiple places in the code */
+static int cvm_execute_tuning(struct mmc_host *mmc, u32 opcode);
+
 static bool __cvm_is_mmc_timing_ddr(unsigned char timing)
 {
 	switch (timing) {
@@ -215,6 +218,7 @@ static bool __cvm_is_mmc_timing_ddr(unsigned char timing)
 	default:
 		return false;
 	}
+	return false;
 }
 
 bool cvm_is_mmc_timing_ddr(struct cvm_mmc_slot *slot)
@@ -290,9 +294,10 @@ static int tout(struct cvm_mmc_slot *slot, int ps, int hint)
 		old_scale = clk_scale;
 	}
 
-	if (!test_and_set_bit(timing, &host->delay_logged))
+	if (!test_and_set_bit(timing,
+			&host->delay_logged))
 		dev_info(host->dev, "mmc%d.ios_timing:%d %dpS hint:%d taps:%d\n",
-			 mmc->index, timing, ps, hint, taps);
+			mmc->index, timing, ps, hint, taps);
 
 	return taps;
 }
@@ -323,23 +328,22 @@ static int cvm_mmc_configure_delay(struct cvm_mmc_slot *slot)
 			slot->data_out_taps_dly[mmc->ios.timing]);
 		/* Configure timings */
 		cin = tout(slot,
-			slot->cmd_in_taps_dly[mmc->ios.timing],
-			MAX_NO_OF_TAPS / 2);
+			   slot->cmd_in_taps_dly[mmc->ios.timing],
+			   MAX_NO_OF_TAPS / 2);
 		din = tout(slot,
-			slot->data_in_taps_dly[mmc->ios.timing],
-			MAX_NO_OF_TAPS / 2);
+			   slot->data_in_taps_dly[mmc->ios.timing],
+			   MAX_NO_OF_TAPS / 2);
 		cout = tout(slot,
-			slot->cmd_out_taps_dly[mmc->ios.timing],
-			default_hints_taps_dly[mmc->ios.timing]);
+			    slot->cmd_out_taps_dly[mmc->ios.timing],
+			    default_hints_taps_dly[mmc->ios.timing]);
 		dout = tout(slot,
-			slot->data_out_taps_dly[mmc->ios.timing],
-			default_hints_taps_dly[mmc->ios.timing]);
+			    slot->data_out_taps_dly[mmc->ios.timing],
+			    default_hints_taps_dly[mmc->ios.timing]);
 		mode = mmc_modes_name[mmc->ios.timing];
 
 		dev_dbg(host->dev,
 			"%s: command in tap: %d, command out tap: %d, data in tap: %d, data out tap: %d\n",
 			mode, cin, cout, din, dout);
-
 		slot->taps =
 			FIELD_PREP(MIO_EMM_TIMING_CMD_IN, cin) |
 			FIELD_PREP(MIO_EMM_TIMING_CMD_OUT, cout) |
@@ -450,7 +454,7 @@ static bool pre_switch(struct cvm_mmc_host *host, u64 emm_switch)
 	if (host->last_slot >= 0 && host->slot[host->last_slot]) {
 		old_slot = host->slot[host->last_slot];
 		old_slot->cached_switch =
-			readq(host->base + MIO_EMM_SWITCH(host));
+		    readq(host->base + MIO_EMM_SWITCH(host));
 		old_slot->cached_rca = readq(host->base + MIO_EMM_RCA(host));
 
 		same_vqmmc = (slot->mmc->supply.vqmmc ==
@@ -464,7 +468,7 @@ static bool pre_switch(struct cvm_mmc_host *host, u64 emm_switch)
 
 		if (e)
 			dev_err(host->dev, "mmc-slot@%d.vqmmc err %d\n",
-				bus_id, e);
+						bus_id, e);
 	}
 
 	host->last_slot = slot->bus_id;
@@ -528,10 +532,9 @@ static void do_switch(struct cvm_mmc_host *host, u64 emm_switch)
 	check_switch_errors(host);
 	if (slot_changed)
 		post_switch(host, emm_switch);
-	if (slot) {
+	slot->cached_switch = emm_switch;
+	if (emm_switch & MIO_EMM_SWITCH_CLK)
 		slot->cmd6_pending = false;
-		slot->cached_switch = emm_switch;
-	}
 }
 
 /* need to change hardware state to match software requirements? */
@@ -567,7 +570,7 @@ static void emmc_io_drive_setup(struct cvm_mmc_slot *slot)
 	struct cvm_mmc_host *host = slot->host;
 
 	/* Setup drive and slew only for 9x */
-	if (is_mmc_otx2(slot->host)) {
+	if (is_mmc_otx2(host)) {
 		if ((slot->drive < 0) || (slot->slew < 0))
 			return;
 		/* Setup the emmc interface current drive
@@ -612,10 +615,11 @@ static void cvm_mmc_switch_to(struct cvm_mmc_slot *slot)
 	cvm_mmc_configure_delay(slot);
 }
 
-static void do_read(struct cvm_mmc_host *host, struct mmc_request *req,
+static void do_read(struct cvm_mmc_slot *slot, struct mmc_request *req,
 		    u64 dbuf)
 {
-	struct sg_mapping_iter *smi = &host->smi;
+	struct cvm_mmc_host *host = slot->host;
+	struct sg_mapping_iter *smi = &slot->smi;
 	int data_len = req->data->blocks * req->data->blksz;
 	int bytes_xfered, shift = -1;
 	u64 dat = 0;
@@ -682,7 +686,7 @@ static void set_cmd_response(struct cvm_mmc_host *host, struct mmc_request *req,
 	}
 }
 
-static int get_dma_dir(struct mmc_data *data)
+static inline int get_dma_dir(struct mmc_data *data)
 {
 	return (data->flags & MMC_DATA_WRITE) ? DMA_TO_DEVICE : DMA_FROM_DEVICE;
 }
@@ -692,8 +696,8 @@ static int finish_dma_single(struct cvm_mmc_host *host, struct mmc_data *data)
 	data->bytes_xfered = data->blocks * data->blksz;
 	data->error = 0;
 
-	/* Clear and disable FIFO */
-	writeq(BIT_ULL(16), host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
+	writeq(MIO_EMM_DMA_FIFO_CFG_CLR,
+		host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
 	dma_unmap_sg(host->dev, data->sg, data->sg_len, get_dma_dir(data));
 	return 1;
 }
@@ -702,6 +706,7 @@ static int finish_dma_sg(struct cvm_mmc_host *host, struct mmc_data *data)
 {
 	u64 fifo_cfg;
 	int count;
+	void __iomem *dma_intp = host->dma_base + MIO_EMM_DMA_INT(host);
 
 	/* Check if there are any pending requests left */
 	fifo_cfg = readq(host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
@@ -712,8 +717,16 @@ static int finish_dma_sg(struct cvm_mmc_host *host, struct mmc_data *data)
 	data->bytes_xfered = data->blocks * data->blksz;
 	data->error = 0;
 
-	/* Clear and disable FIFO */
-	writeq(BIT_ULL(16), host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
+	writeq(MIO_EMM_DMA_FIFO_CFG_CLR,
+		host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
+
+	/* on read, wait for internal buffer to flush out to mem */
+	if (get_dma_dir(data) == DMA_FROM_DEVICE) {
+		while (!(readq(dma_intp) & MIO_EMM_DMA_INT_DMA))
+			udelay(10);
+		writeq(MIO_EMM_DMA_INT_DMA, dma_intp);
+	}
+
 	dma_unmap_sg(host->dev, data->sg, data->sg_len, get_dma_dir(data));
 	return 1;
 }
@@ -756,8 +769,8 @@ static void cleanup_dma(struct cvm_mmc_host *host, u64 rsp_sts)
 irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 {
 	struct cvm_mmc_host *host = dev_id;
-	struct mmc_request *req;
-	struct cvm_mmc_slot *slot;
+	struct mmc_request *req = NULL;
+	struct cvm_mmc_slot *slot = NULL;
 	u64 emm_int, rsp_sts;
 	bool host_done;
 	int bus_id;
@@ -769,9 +782,14 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 
 	rsp_sts = readq(host->base + MIO_EMM_RSP_STS(host));
 	bus_id = get_bus_id(rsp_sts);
-	slot = host->slot[bus_id];
-	if (slot)
+	if (host->slot[bus_id]) {
+		slot = host->slot[bus_id];
 		req = slot->current_req;
+	} else {
+		/* Request can't be handled without the slot mapping */
+		req = NULL;
+		slot = NULL;
+	}
 
 	/* Clear interrupt bits (write 1 clears ). */
 	emm_int = readq(host->base + MIO_EMM_INT(host));
@@ -780,15 +798,14 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 	if (emm_int & MIO_EMM_INT_SWITCH_ERR)
 		check_switch_errors(host);
 
-	req = host->current_req;
-	if (!req)
+	if (!req || !slot)
 		goto out;
 
 	/*
 	 * dma_pend means DMA has stalled with CRC errs.
 	 * start teardown, get irq on completion, mmc stack retries.
 	 */
-	if ((rsp_sts & MIO_EMM_RSP_STS_DMA_PEND) && host->dma_active) {
+	if ((rsp_sts & MIO_EMM_RSP_STS_DMA_PEND) && slot->dma_active) {
 		cleanup_dma(host, rsp_sts);
 		goto out;
 	}
@@ -798,15 +815,15 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 	 * the request and wait for the interrupt indicating that
 	 * the DMA is finished.
 	 */
-	if ((rsp_sts & MIO_EMM_RSP_STS_DMA_VAL) && host->dma_active)
+	if ((rsp_sts & MIO_EMM_RSP_STS_DMA_VAL) && slot->dma_active)
 		goto out;
 
-	if (!host->dma_active && req->data &&
+	if (!slot->dma_active && req->data &&
 	    (emm_int & MIO_EMM_INT_BUF_DONE)) {
 		unsigned int type = (rsp_sts >> 7) & 3;
 
 		if (type == 1)
-			do_read(host, req, rsp_sts & MIO_EMM_RSP_STS_DBUF);
+			do_read(slot, req, rsp_sts & MIO_EMM_RSP_STS_DBUF);
 		else if (type == 2)
 			do_write(req);
 	}
@@ -825,7 +842,7 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 
 	req->cmd->error = check_status(rsp_sts);
 
-	if (host->dma_active && req->data)
+	if (slot->dma_active && req->data)
 		if (!finish_dma(host, req->data))
 			goto no_req_done;
 
@@ -836,13 +853,16 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 
 	/* follow CMD6 timing/width with IMMEDIATE switch */
 	if (slot && slot->cmd6_pending) {
-		if (host_done && !req->cmd->error)
+		if (host_done && !req->cmd->error) {
 			do_switch(host, slot->want_switch);
-		else if (slot)
+			emmc_io_drive_setup(slot);
+			cvm_mmc_configure_delay(slot);
+		} else if (slot) {
 			slot->cmd6_pending = false;
+		}
 	}
 
-	host->current_req = NULL;
+	slot->current_req = NULL;
 	req->done(req);
 
 no_req_done:
@@ -1025,8 +1045,8 @@ static u64 prepare_dma_sg(struct cvm_mmc_host *host, struct mmc_data *data)
 
 error:
 	WARN_ON_ONCE(1);
-	/* Disable FIFO */
-	writeq(BIT_ULL(16), host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
+	writeq(MIO_EMM_DMA_FIFO_CFG_CLR,
+		host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
 	dma_unmap_sg(host->dev, data->sg, data->sg_len, get_dma_dir(data));
 	return 0;
 }
@@ -1071,6 +1091,9 @@ static void cvm_mmc_dma_request(struct mmc_host *mmc,
 	struct mmc_data *data;
 	u64 emm_dma, addr, int_enable_mask = 0;
 
+	/* cleared by successful termination */
+	mrq->cmd->error = -EINVAL;
+
 	if (!mrq->data || !mrq->data->sg || !mrq->data->sg_len ||
 	    !mrq->stop || mrq->stop->opcode != MMC_STOP_TRANSMISSION) {
 		dev_err(&mmc->card->dev, "Error: %s no data\n", __func__);
@@ -1080,13 +1103,11 @@ static void cvm_mmc_dma_request(struct mmc_host *mmc,
 	cvm_mmc_switch_to(slot);
 
 	data = mrq->data;
+
 	pr_debug("DMA request  blocks: %d  block_size: %d  total_size: %d\n",
 		 data->blocks, data->blksz, data->blocks * data->blksz);
 	if (data->timeout_ns)
 		set_wdog(slot, data->timeout_ns);
-
-	WARN_ON(host->current_req);
-	host->current_req = mrq;
 
 	emm_dma = prepare_ext_dma(mmc, mrq);
 	addr = prepare_dma(host, data);
@@ -1095,7 +1116,11 @@ static void cvm_mmc_dma_request(struct mmc_host *mmc,
 		goto error;
 	}
 
-	host->dma_active = true;
+	mrq->host = mmc;
+	WARN_ON(slot->current_req);
+	slot->current_req = mrq;
+	slot->dma_active = true;
+
 	int_enable_mask = MIO_EMM_INT_CMD_ERR | MIO_EMM_INT_DMA_DONE |
 			MIO_EMM_INT_DMA_ERR;
 
@@ -1127,16 +1152,17 @@ error:
 	host->release_bus(host);
 }
 
-static void do_read_request(struct cvm_mmc_host *host, struct mmc_request *mrq)
+static void do_read_request(struct cvm_mmc_slot *slot, struct mmc_request *mrq)
 {
-	sg_miter_start(&host->smi, mrq->data->sg, mrq->data->sg_len,
+	sg_miter_start(&slot->smi, mrq->data->sg, mrq->data->sg_len,
 		       SG_MITER_ATOMIC | SG_MITER_TO_SG);
 }
 
-static void do_write_request(struct cvm_mmc_host *host, struct mmc_request *mrq)
+static void do_write_request(struct cvm_mmc_slot *slot, struct mmc_request *mrq)
 {
+	struct cvm_mmc_host *host = slot->host;
 	unsigned int data_len = mrq->data->blocks * mrq->data->blksz;
-	struct sg_mapping_iter *smi = &host->smi;
+	struct sg_mapping_iter *smi = &slot->smi;
 	unsigned int bytes_xfered;
 	int shift = 56;
 	u64 dat = 0;
@@ -1243,22 +1269,22 @@ static void cvm_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 
 	mods = cvm_mmc_get_cr_mods(cmd);
 
-	WARN_ON(host->current_req);
-	host->current_req = mrq;
+	WARN_ON(slot->current_req);
 	mrq->host = mmc;
+	slot->current_req = mrq;
 
 	if (cmd->data) {
 		if (cmd->data->flags & MMC_DATA_READ)
-			do_read_request(host, mrq);
+			do_read_request(slot, mrq);
 		else
-			do_write_request(host, mrq);
+			do_write_request(slot, mrq);
 
 		if (cmd->data->timeout_ns)
 			set_wdog(slot, cmd->data->timeout_ns);
 	} else
 		set_wdog(slot, 0);
 
-	host->dma_active = false;
+	slot->dma_active = false;
 	host->int_enable(host, MIO_EMM_INT_CMD_DONE | MIO_EMM_INT_CMD_ERR);
 
 	if (cmd->opcode == MMC_SWITCH)
@@ -1291,7 +1317,442 @@ retry:
 	writeq(emm_cmd, host->base + MIO_EMM_CMD(host));
 	if (cmd->opcode == MMC_SWITCH)
 		udelay(1300);
+}
 
+static void cvm_mmc_wait_done(struct mmc_request *cvm_mrq)
+{
+	complete(&cvm_mrq->completion);
+}
+
+static int cvm_mmc_r1_cmd(struct mmc_host *mmc, u32 opcode, int *statp)
+{
+	struct mmc_command cmd = {};
+	struct mmc_request cvm_mrq = {};
+
+	if (!opcode)
+		opcode = MMC_SEND_STATUS;
+	cmd.opcode = opcode;
+	if (mmc->card)
+		cmd.arg = mmc->card->rca << 16;
+	else
+		cmd.arg = 1 << 16;
+	cmd.flags = MMC_RSP_SPI_R2 | MMC_RSP_R1 | MMC_CMD_AC;
+	cmd.data = NULL;
+	cvm_mrq.cmd = &cmd;
+
+	init_completion(&cvm_mrq.completion);
+	cvm_mrq.done = cvm_mmc_wait_done;
+
+	cvm_mmc_request(mmc, &cvm_mrq);
+	if (!wait_for_completion_timeout(&cvm_mrq.completion,
+			msecs_to_jiffies(10))) {
+		mmc_send_abort_tuning(mmc, opcode);
+		return -ETIMEDOUT;
+	}
+
+	if (statp)
+		*statp = cmd.resp[0];
+
+	return cvm_mrq.cmd->error;
+}
+
+/* adjusters for the 4 otx2 delay line taps */
+struct adj {
+	const char *name;
+	u64 mask;
+	int (*test)(struct mmc_host *mmc, u32 opcode, int *statp);
+	u32 opcode;
+	bool ddr_only;
+	bool hs200_only;
+	bool non_hs200;
+	u32 num_runs;
+};
+
+static int adjust_tuning(struct mmc_host *mmc, struct adj *adj, u32 opcode)
+{
+	int err = -1, start_run = -1, best_run = 0, best_start = -1;
+	int last_good = -1;
+	bool prev_ok = false;
+	u64 timing, tap;
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+	struct cvm_mmc_host *host = slot->host;
+	char how[MAX_NO_OF_TAPS+1] = "";
+	u32 count;
+
+	/* loop over range+1 to simplify processing */
+	for (tap = 0; tap <= MAX_NO_OF_TAPS; tap++, prev_ok = !err) {
+		if (tap < MAX_NO_OF_TAPS) {
+			cvm_mmc_clk_config(host, CLK_OFF);
+			timing = readq(host->base + MIO_EMM_TIMING(host));
+			timing &= ~adj->mask;
+			timing |= (tap << __bf_shf(adj->mask));
+			writeq(timing, host->base + MIO_EMM_TIMING(host));
+
+			cvm_mmc_clk_config(host, CLK_ON);
+			for (count = 0; count < adj->num_runs; count++) {
+				err = adj->test(mmc, opcode, NULL);
+				if (err)
+					break;
+			}
+			how[tap] = "-+"[!err];
+			if (!err)
+				last_good = tap;
+		} else {
+			/*
+			 * putting the end+1 case in loop simplifies
+			 * logic, allowing 'prev_ok' to process a
+			 * sweet spot in tuning which extends to wall.
+			 */
+			err = -EINVAL;
+		}
+
+		if (!err) {
+			/*
+			 * If no CRC/etc errors in response, but previous
+			 * failed, note the start of a new run
+			 */
+			if (!prev_ok)
+				start_run = tap;
+		} else if (prev_ok) {
+			int run = tap - 1 - start_run;
+
+			/* did we just exit a wider sweet spot? */
+			if (start_run >= 0 && run > best_run) {
+				best_start = start_run;
+				best_run = run;
+			}
+		}
+	}
+
+	if (best_start < 0) {
+		dev_warn(host->dev, "%s %lldMHz tuning %s failed\n",
+			mmc_hostname(mmc), slot->clock / 1000000, adj->name);
+		dev_info(host->dev, "%s/%s %d/%lld/%d %s\n",
+			 mmc_hostname(mmc), adj->name,
+			 best_start, tap, best_start + best_run,
+			 how);
+		return -EINVAL;
+	}
+
+	tap = best_start + best_run / 2;
+	how[tap] = '@';
+	if (tapdance) {
+		tap = last_good - tapdance;
+		how[tap] = 'X';
+	}
+	dev_info(host->dev, "%s/%s %d/%lld/%d %s\n",
+		 mmc_hostname(mmc), adj->name,
+		 best_start, tap, best_start + best_run,
+		 how);
+	slot->taps &= ~adj->mask;
+	slot->taps |= (tap << __bf_shf(adj->mask));
+	cvm_mmc_set_timing(slot);
+	return 0;
+}
+
+static const u8 octeontx_hs400_tuning_block[512] = {
+	0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
+	0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc, 0xcc,
+	0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff,
+	0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
+	0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd,
+	0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
+	0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff,
+	0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
+	0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00,
+	0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc,
+	0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff,
+	0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
+	0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd,
+	0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
+	0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff,
+	0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee,
+	0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
+	0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc, 0xcc,
+	0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff,
+	0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
+	0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd,
+	0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
+	0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff,
+	0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
+	0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00,
+	0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc,
+	0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff,
+	0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
+	0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd,
+	0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
+	0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff,
+	0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee,
+	0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
+	0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc, 0xcc,
+	0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff,
+	0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
+	0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd,
+	0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
+	0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff,
+	0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
+	0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00,
+	0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc,
+	0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff,
+	0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
+	0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd,
+	0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
+	0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff,
+	0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee,
+	0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x55, 0xaa, 0x55, 0xaa,
+	0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff,
+	0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
+	0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd,
+	0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
+	0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff,
+	0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
+	0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff,
+	0x01, 0xfe, 0x01, 0xfe, 0xcc, 0xcc, 0xcc, 0xff,
+	0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
+	0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd,
+	0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
+	0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff,
+	0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee,
+
+};
+
+/* Initialization for single block read/write operation for tuning */
+static void hs400_prepare_mrq(const struct cvm_mmc_slot *slot,
+			      struct mmc_request *mrq, struct mmc_command *cmd,
+			      struct mmc_data *data, struct scatterlist *sg,
+			      const void *dat_buf, u32 size, bool write)
+{
+	struct mmc_host *mmc = slot->mmc;
+
+	memset(data, 0, sizeof(*data));
+	memset(cmd, 0, sizeof(*cmd));
+	memset(mrq, 0, sizeof(*mrq));
+
+	mrq->cmd = cmd;
+	mrq->data = data;
+	cmd->opcode = write ? MMC_WRITE_BLOCK : MMC_READ_SINGLE_BLOCK;
+	cmd->arg = slot->hs400_tuning_block;
+	cmd->flags = MMC_RSP_SPI_R1 | MMC_RSP_R1 | MMC_CMD_ADTC;
+	data->blksz = size;
+	data->blocks = 1;
+	data->sg = sg;
+	data->sg_len = 1;
+	data->flags = write ? MMC_DATA_WRITE : MMC_DATA_READ;
+	init_completion(&(mrq->completion));
+	if (mmc->card)
+		mmc_set_data_timeout(data, mmc->card);
+	else
+		data->timeout_ns = (write ? 80 : 10) * NSEC_PER_MSEC;
+	sg_init_one(sg, dat_buf, size);
+}
+
+static int access_hs400_tuning_block(struct cvm_mmc_slot *slot, bool write)
+{
+	struct mmc_request mrq = {};
+	struct mmc_command cmd = {};
+	struct mmc_data data = {};
+	struct scatterlist sg;
+	struct mmc_host *mmc = slot->mmc;
+	const int size = mmc->max_blk_size;
+	u8 *data_buf;
+
+	data_buf = kzalloc(size, GFP_KERNEL);
+	if (!data_buf)
+		return -ENOMEM;
+	if (write)
+		memcpy(data_buf, octeontx_hs400_tuning_block, size);
+
+	hs400_prepare_mrq(slot, &mrq, &cmd, &data, &sg, data_buf, size, write);
+
+	mmc_wait_for_req(mmc, &mrq);
+
+	if (!write) {
+		if (memcmp(data_buf, octeontx_hs400_tuning_block,
+			   sizeof(octeontx_hs400_tuning_block))) {
+			kfree(data_buf);
+			return -EILSEQ;
+		}
+	}
+	kfree(data_buf);
+
+	if (cmd.error || data.error)
+		dev_dbg(slot->host->dev, "%s op failed, cmd: %d, data: %d\n",
+			write ? "write" : "read", cmd.error, data.error);
+	return (cmd.error || data.error) ? -ENODATA : 0;
+}
+
+/* Check for and write if necessary the tuning block for HS4000 tuning */
+static int check_and_write_hs400_tuning_block(struct cvm_mmc_slot *slot)
+{
+	int err;
+
+	if (slot->hs400_tuning_block == -1 ||
+	    slot->hs400_tuning_block_present)
+		return 0;
+
+	/* Read the tuning block first and see if it's already set */
+	err = access_hs400_tuning_block(slot, false);
+	if (err == -ENODATA) {
+		dev_warn(slot->host->dev,
+			 "Could not access HS400 tuning block %d in HS200 mode, err: %d\n",
+			 slot->hs400_tuning_block, err);
+		return err;
+	} else if (!err) {
+		/* Everything is good, data matches, we're done */
+		goto done;
+	}
+
+	/* Attempt to write the tuning block */
+	err = access_hs400_tuning_block(slot, true);
+	if (err) {
+		dev_warn(slot->host->dev,
+			 "err: %d, Could not write HS400 tuning block in HS200 mode\n",
+			 err);
+		goto done;
+	}
+
+	/* Read after write, this should pass */
+	err = access_hs400_tuning_block(slot, false);
+	if (err)
+		dev_warn(slot->host->dev,
+			 "Could not read HS400 tuning block after write, err: %d\n",
+			 err);
+
+done:
+	/* Disable HS400 tuning if we can't access the tuning block */
+	if (err)
+		slot->hs400_tuning_block = -1;
+
+	slot->hs400_tuning_block_present = !err;
+
+	return err;
+}
+
+static int tune_hs400(struct cvm_mmc_slot *slot)
+{
+	int err = 0, start_run = -1, best_run = 0, best_start = -1;
+	int last_good = -1;
+	bool prev_ok = false;
+	u64 timing;
+	int tap;
+	const int size = sizeof(octeontx_hs400_tuning_block);
+	struct mmc_host *mmc = slot->mmc;
+	struct cvm_mmc_host *host = slot->host;
+	struct mmc_request mrq;
+	struct mmc_command cmd;
+	struct mmc_data data;
+	struct scatterlist sg;
+	u8 *data_buf;
+	char how[MAX_NO_OF_TAPS+1] = "";
+
+	if (slot->hs400_tuning_block == -1)
+		return 0;
+
+	/*
+	 * Unfortunately, in their infinite wisdom, the eMMC standard does
+	 * not allow for tuning in HS400 mode.  The problem is that what
+	 * makes a good tuning point for HS200 often does not work in HS400
+	 * mode.  In order to tune HS400 mode, a block (usually block 1) is
+	 * set aside for tuning.  U-Boot is responsible for writing a data
+	 * pattern designed to generate a worst case signal.  Most of this
+	 * pattern is based off of the HS200 pattern.
+	 *
+	 * Each data in tap is tested by a read of this block and the center
+	 * tap of the longest run of good reads is chosen.  This code is
+	 * largely similar to adjust_tuning() above.
+	 */
+	data_buf = kzalloc(size, GFP_KERNEL);
+	if (!data_buf)
+		return -ENOMEM;
+
+	hs400_prepare_mrq(slot, &mrq, &cmd, &data, &sg, data_buf, size, false);
+
+	/* loop over range+1 to simplify processing */
+	for (tap = 0; tap <= MAX_NO_OF_TAPS; tap++, prev_ok = !err) {
+		if (tap < MAX_NO_OF_TAPS) {
+			cvm_mmc_clk_config(host, CLK_OFF);
+			timing = readq(host->base + MIO_EMM_TIMING(host));
+			timing = FIELD_PREP(MIO_EMM_TIMING_DATA_IN, tap);
+			writeq(timing, host->base + MIO_EMM_TIMING(host));
+			cvm_mmc_clk_config(host, CLK_ON);
+
+			dev_dbg(host->dev, "HS400 testing data in tap %d\n",
+				 tap);
+			mmc_wait_for_req(mmc, &mrq);
+			if (cmd.error | data.error) {
+				err = cmd.error ? cmd.error : data.error;
+				how[tap] = '-';
+				dev_dbg(host->dev,
+					 "HS400 tuning cmd err: %d, data error: %d\n",
+					 cmd.error, data.error);
+			} else  {	/* Validate data */
+				err = memcmp(data_buf,
+					     octeontx_hs400_tuning_block, size);
+
+				how[tap] = "d+"[!err];
+				dev_dbg(host->dev,
+					"HS400 read OK at tap %d, data %s\n",
+					tap, err ? "mismatch" : "ok");
+			}
+
+			if (!err)
+				last_good = tap;
+		} else {
+			/*
+			 * putting the end+1 case in loop simplifies
+			 * logic, allowing 'prev_ok' to process a
+			 * sweet spot in tuning which extends to wall.
+			 */
+			err = -EILSEQ;
+		}
+
+		if (!err) {
+			/*
+			 * If no CRC/etc errors in response, but previous
+			 * failed, note the start of a new run
+			 */
+			if (!prev_ok)
+				start_run = tap;
+		} else if (prev_ok) {
+			int run = tap - 1 - start_run;
+
+			/* did we just exit a wider sweet spot? */
+			if (start_run >= 0 && run > best_run) {
+				best_start = start_run;
+				best_run = run;
+			}
+		}
+	}
+
+	kfree(data_buf);
+	if (best_start < 0) {
+		dev_warn(host->dev, "%s %lldMHz tuning HS400 data in failed\n",
+			mmc_hostname(mmc), slot->clock / 1000000);
+		dev_info(host->dev, "%s/HS400 data in %d/%d/%d %s\n",
+			 mmc_hostname(mmc), best_start, tap,
+			 best_start + best_run, how);
+		return -EINVAL;
+	}
+
+	tap = best_start + best_run / 2;
+	how[tap] = '@';
+	if (tapdance) {
+		tap = last_good - tapdance;
+		how[tap] = 'X';
+	}
+	dev_info(host->dev, "%s/HS400 data in %d/%d/%d %s\n",
+		 mmc_hostname(mmc), best_start, tap,
+		 best_start + best_run, how);
+	slot->taps &= ~MIO_EMM_TIMING_DATA_IN;
+	slot->taps |= FIELD_PREP(MIO_EMM_TIMING_DATA_IN, tap);
+	slot->data_in_taps_dly[MMC_TIMING_MMC_HS400] = tap * slot->host->per_tap_delay;
+	dev_dbg(host->dev, "HS400 data input tap: %d\n", tap);
+	dev_dbg(host->dev, "%s\n", how);
+	cvm_mmc_set_timing(slot);
+
+	return 0;
 }
 
 static u32 max_supported_frequency(struct cvm_mmc_host *host)
@@ -1299,15 +1760,63 @@ static u32 max_supported_frequency(struct cvm_mmc_host *host)
 	/* Default maximum freqeuncey is 52000000 for chip prior to 9X */
 	u32 max_frequency = MHZ_52;
 
-	if (is_mmc_otx2(host)) {
+	if (is_mmc_otx2(host))
 		/* Default max frequency is 200MHz for 9X chips */
 		max_frequency = host->max_freq;
-	}
+
 	return max_frequency;
+}
+
+static void cvm_mmc_tune_mode(struct cvm_mmc_slot *slot, struct mmc_ios *ios)
+{
+	struct mmc_host *host = slot->mmc;
+	u8 timing = ios->timing;
+	int ret = 0;
+
+	/* Only following modes are supported. HS200 goes different path */
+	if (timing != MMC_TIMING_MMC_HS400 &&
+	    timing != MMC_TIMING_MMC_HS &&
+	    timing != MMC_TIMING_MMC_DDR52)
+		return;
+
+	if (slot->in_timings_ctl & BIT(timing)) {
+		dev_info(slot->host->dev,
+			 "mmc%d: Tuning overided by user settings\n",
+			 host->index);
+		return;
+	}
+
+	dev_dbg(slot->host->dev, "mmc%d: Tuning for mode %s\n",
+		host->index, mmc_modes_name[timing]);
+
+	if (timing == MMC_TIMING_MMC_HS400)
+		ret = tune_hs400(slot);
+	else {
+		ret = cvm_execute_tuning(host, MMC_SEND_EXT_CSD);
+		if (!ret) { /* store tuned timings */
+			u32 taps, cmd_timing, data_timing;
+
+			taps = FIELD_GET(MIO_EMM_TIMING_CMD_IN, slot->taps);
+			cmd_timing = taps * slot->host->per_tap_delay;
+
+			taps = FIELD_GET(MIO_EMM_TIMING_DATA_IN, slot->taps);
+			data_timing = taps * slot->host->per_tap_delay;
+
+			slot->cmd_in_taps_dly[timing] = cmd_timing;
+			slot->data_in_taps_dly[timing] = data_timing;
+		}
+	}
+
+	if (ret)
+		dev_info(slot->host->dev,
+			 "mmc%d: Tuning exited early due to errors (%d), running with default timings",
+			 host->index,
+			 ret);
 }
 
 static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 {
+
 	struct cvm_mmc_slot *slot = mmc_priv(mmc);
 	struct cvm_mmc_host *host = slot->host;
 	int clk_period = 0, power_class = 10, bus_width = 0;
@@ -1371,6 +1880,7 @@ static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		clock = mmc->f_min;
 	if (clock > max_f)
 		clock = max_f;
+
 	slot->clock = clock;
 
 	if (clock) {
@@ -1395,17 +1905,17 @@ static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 		break;
 	case MMC_TIMING_MMC_HS:
 	case MMC_TIMING_SD_HS:
-		emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_HS_TIMING, 1);
-		break;
 	case MMC_TIMING_UHS_SDR12:
 	case MMC_TIMING_UHS_SDR25:
 	case MMC_TIMING_UHS_SDR50:
 	case MMC_TIMING_UHS_SDR104:
+	case MMC_TIMING_UHS_DDR50:
+	case MMC_TIMING_MMC_DDR52:
+		emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_HS_TIMING, 1);
+		break;
 	case MMC_TIMING_MMC_HS200:
 		emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_HS200_TIMING, 1);
 		break;
-	case MMC_TIMING_UHS_DDR50:
-	case MMC_TIMING_MMC_DDR52:
 	case MMC_TIMING_MMC_HS400:
 		emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_HS400_TIMING, 1);
 		break;
@@ -1436,6 +1946,131 @@ static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	cvm_mmc_configure_delay(slot);
 out:
 	host->release_bus(host);
+	if (ios->timing == MMC_TIMING_MMC_HS)
+		check_and_write_hs400_tuning_block(slot);
+
+	cvm_mmc_tune_mode(slot, ios);
+}
+
+static struct adj adj[] = {
+	{ "CMD_IN(HS200)", MIO_EMM_TIMING_CMD_IN,
+		cvm_mmc_r1_cmd, MMC_SEND_STATUS, false, true, false, 3, },
+	{ "DATA_IN(HS200)", MIO_EMM_TIMING_DATA_IN,
+		mmc_send_tuning, MMC_SEND_TUNING_BLOCK_HS200,
+		false, true, false, 2 },
+	{ NULL, },
+};
+
+static int cvm_scan_tuning(struct mmc_host *mmc, u32 opcode)
+{
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+	struct adj *a;
+	int ret;
+
+	for (a = adj; a->name; a++) {
+		if (a->ddr_only && !cvm_is_mmc_timing_ddr(slot))
+			continue;
+		if (a->hs200_only &&
+		    mmc->ios.timing != MMC_TIMING_MMC_HS200)
+			continue;
+		if (a->non_hs200 && mmc->ios.timing == MMC_TIMING_MMC_HS200)
+			continue;
+
+		ret = adjust_tuning(mmc, a,
+			a->opcode ?: opcode);
+
+		if (ret)
+			return ret;
+	}
+
+	cvm_mmc_set_timing(slot);
+	if (!slot->hs400_tuning_block_present)
+		check_and_write_hs400_tuning_block(slot);
+	return 0;
+}
+
+static int cvm_execute_tuning(struct mmc_host *mmc, u32 opcode)
+{
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+	struct cvm_mmc_host *host = slot->host;
+	int clk_period, hz;
+
+	int ret;
+
+	do {
+		u64 emm_switch =
+			readq(host->base + MIO_EMM_MODE(host, slot->bus_id));
+
+		clk_period = FIELD_GET(MIO_EMM_SWITCH_CLK_LO, emm_switch);
+		dev_info(slot->host->dev, "%s re-tuning\n",
+			mmc_hostname(mmc));
+		ret = cvm_scan_tuning(mmc, opcode);
+		if (ret) {
+			int inc = clk_period >> 3;
+
+			if (!inc)
+				inc++;
+			clk_period += inc;
+			hz = host->sys_freq / (2 * clk_period);
+			pr_debug("clk_period %d += %d, now %d Hz\n",
+				clk_period - inc, inc, hz);
+
+			if (hz < 400000)
+				break;
+
+			slot->clock = hz;
+			mmc->ios.clock = hz;
+
+			emm_switch &= ~MIO_EMM_SWITCH_CLK_LO;
+			emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_CLK_LO,
+						clk_period);
+			emm_switch &= ~MIO_EMM_SWITCH_CLK_HI;
+			emm_switch |= FIELD_PREP(MIO_EMM_SWITCH_CLK_HI,
+						clk_period);
+			do_switch(host, emm_switch);
+		}
+	} while (ret);
+
+	return ret;
+}
+
+static int cvm_prepare_tuning(struct mmc_host *mmc, u32 opcode)
+{
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+
+	if (slot->in_timings_ctl & BIT(mmc->ios.timing)) {
+		dev_info(slot->host->dev,
+			 "mmc%d: Tuning overided by user settings\n",
+			 mmc->index);
+		return 0;
+	}
+
+	return cvm_execute_tuning(mmc, opcode);
+}
+
+static int cvm_prepare_hs400_tuning(struct mmc_host *mmc, struct mmc_ios *ios)
+{
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+
+	return cvm_mmc_configure_delay(slot);
+}
+
+static void cvm_mmc_reset(struct mmc_host *mmc)
+{
+	struct cvm_mmc_slot *slot = mmc_priv(mmc);
+	struct cvm_mmc_host *host = slot->host;
+	u64 r;
+
+	cvm_mmc_reset_bus(slot);
+
+	r = FIELD_PREP(MIO_EMM_CMD_VAL, 1) |
+		FIELD_PREP(MIO_EMM_CMD_BUS_ID, slot->bus_id);
+
+	writeq(r, host->base + MIO_EMM_CMD(host));
+
+	do {
+		r = readq(host->base + MIO_EMM_RSP_STS(host));
+	} while (!(r & MIO_EMM_RSP_STS_CMD_DONE));
 }
 
 static const struct mmc_host_ops cvm_mmc_ops = {
@@ -1443,6 +2078,9 @@ static const struct mmc_host_ops cvm_mmc_ops = {
 	.set_ios        = cvm_mmc_set_ios,
 	.get_ro		= mmc_gpio_get_ro,
 	.get_cd		= mmc_gpio_get_cd,
+	.card_hw_reset	= cvm_mmc_reset,
+	.execute_tuning = cvm_prepare_tuning,
+	.prepare_hs400_tuning = cvm_prepare_hs400_tuning,
 #if IS_ENABLED(CONFIG_MMC_PSTORE)
 	.req_cleanup_pending = cvm_req_cleanup_pending,
 	.req_completion_poll = cvm_req_completion_poll,
@@ -1479,6 +2117,7 @@ static int cvm_mmc_init_lowlevel(struct cvm_mmc_slot *slot)
 	/* Make the changes take effect on this bus slot. */
 	set_bus_id(&emm_switch, slot->bus_id);
 	do_switch(host, emm_switch);
+	slot->cached_switch = emm_switch;
 	host->powered = true;
 
 	/*
@@ -1496,8 +2135,9 @@ static int cvm_mmc_init_lowlevel(struct cvm_mmc_slot *slot)
 /**
  * Reads device tree entries for bus timings
  *
- * @param node device tree node for the slot
- * @param slot the slot device
+ * @param node	device tree node for the slot
+ * @param slot  the slot device
+ *
  */
 static void cvm_mmc_of_parse_timings(const struct device_node *node,
 				     struct cvm_mmc_slot *slot)
@@ -1506,26 +2146,25 @@ static void cvm_mmc_of_parse_timings(const struct device_node *node,
 
 	/* Provide user overrides for default output timings */
 	of_property_read_u32(node, "marvell,cmd-out-hs200-dly",
-				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS200]);
+			     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS200]);
 	of_property_read_u32(node, "marvell,data-out-hs200-dly",
-				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS200]);
+			     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS200]);
 	of_property_read_u32(node, "marvell,cmd-out-hs400-dly",
-				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS400]);
+			     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS400]);
 	of_property_read_u32(node, "marvell,data-out-hs400-dly",
-				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS400]);
+			     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS400]);
 	of_property_read_u32(node, "marvell,cmd-out-hs-sdr-dly",
-				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS]);
+			     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS]);
 	of_property_read_u32(node, "marvell,data-out-hs-sdr-dly",
-				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS]);
+			     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS]);
 	of_property_read_u32(node, "marvell,cmd-out-hs-ddr-dly",
-				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_DDR52]);
+			     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_DDR52]);
 	of_property_read_u32(node, "marvell,data-out-hs-ddr-dly",
-				     &slot->data_out_taps_dly[MMC_TIMING_MMC_DDR52]);
+			     &slot->data_out_taps_dly[MMC_TIMING_MMC_DDR52]);
 	of_property_read_u32(node, "marvell,cmd-out-legacy-dly",
-				     &slot->cmd_out_taps_dly[MMC_TIMING_LEGACY]);
+			     &slot->cmd_out_taps_dly[MMC_TIMING_LEGACY]);
 	of_property_read_u32(node, "marvell,data-out-legacy-dly",
-				     &slot->data_out_taps_dly[MMC_TIMING_LEGACY]);
-
+			     &slot->data_out_taps_dly[MMC_TIMING_LEGACY]);
 	/* Modify the input timings using user inputs */
 	ret = of_property_read_u32(node, "marvell,cmd-in-hs200-dly",
 				   &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS200]);
@@ -1545,17 +2184,17 @@ static void cvm_mmc_of_parse_timings(const struct device_node *node,
 		slot->in_timings_ctl |= BIT(MMC_TIMING_MMC_HS400);
 
 	of_property_read_u32(node, "marvell,cmd-in-hs-sdr-dly",
-				     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS]);
+			     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS]);
 	of_property_read_u32(node, "marvell,data-in-hs-sdr-dly",
-				     &slot->data_in_taps_dly[MMC_TIMING_MMC_HS]);
+			     &slot->data_in_taps_dly[MMC_TIMING_MMC_HS]);
 	of_property_read_u32(node, "marvell,cmd-in-hs-ddr-dly",
-				     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_DDR52]);
+			     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_DDR52]);
 	of_property_read_u32(node, "marvell,data-in-hs-ddr-dly",
-				     &slot->data_in_taps_dly[MMC_TIMING_MMC_DDR52]);
+			     &slot->data_in_taps_dly[MMC_TIMING_MMC_DDR52]);
 	of_property_read_u32(node, "marvell,cmd-in-legacy-dly",
-				     &slot->cmd_in_taps_dly[MMC_TIMING_LEGACY]);
+			     &slot->cmd_in_taps_dly[MMC_TIMING_LEGACY]);
 	of_property_read_u32(node, "marvell,data-in-legacy-dly",
-				     &slot->data_in_taps_dly[MMC_TIMING_LEGACY]);
+			     &slot->data_in_taps_dly[MMC_TIMING_LEGACY]);
 }
 
 static int cvm_mmc_of_parse(struct device *dev, struct cvm_mmc_slot *slot)
@@ -1598,6 +2237,9 @@ static int cvm_mmc_of_parse(struct device *dev, struct cvm_mmc_slot *slot)
 	if (ret)
 		return ret;
 
+	slot->hs400_tuning_block = -1U;
+	of_property_read_u32(node, "marvell,hs400-tuning-block",
+			     &slot->hs400_tuning_block);
 	/* Set bus width from obsolete properties, if unset */
 	if (!(mmc->caps & (MMC_CAP_8_BIT_DATA | MMC_CAP_4_BIT_DATA))) {
 		of_property_read_u32(node, "cavium,bus-max-width", &bus_width);
@@ -1655,7 +2297,7 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 	struct iommu_domain *dom;
 	int ret, id, i;
 
-	mmc = devm_mmc_alloc_host(dev, sizeof(*slot));
+	mmc = mmc_alloc_host(sizeof(struct cvm_mmc_slot), dev);
 	if (!mmc)
 		return -ENOMEM;
 
@@ -1688,7 +2330,7 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 
 	ret = cvm_mmc_of_parse(dev, slot);
 	if (ret < 0)
-		return ret;
+		goto error;
 	id = ret;
 
 	/* Set up host parameters */
@@ -1735,6 +2377,8 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 			mmc->max_req_size = max_size;
 	}
 
+	mmc_can_retune(mmc);
+
 	slot->clock = mmc->f_min;
 	slot->bus_id = id;
 	slot->cached_rca = 1;
@@ -1753,7 +2397,12 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 	if (ret) {
 		dev_err(dev, "mmc_add_host() returned %d\n", ret);
 		slot->host->slot[id] = NULL;
+		goto error;
 	}
+	return 0;
+
+error:
+	mmc_free_host(slot->mmc);
 	return ret;
 }
 
@@ -1761,5 +2410,6 @@ int cvm_mmc_of_slot_remove(struct cvm_mmc_slot *slot)
 {
 	mmc_remove_host(slot->mmc);
 	slot->host->slot[slot->bus_id] = NULL;
+	mmc_free_host(slot->mmc);
 	return 0;
 }
