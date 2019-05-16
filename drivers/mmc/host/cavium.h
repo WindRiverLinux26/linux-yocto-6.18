@@ -22,6 +22,7 @@
 #include <linux/pci.h>
 
 #define CAVIUM_MAX_MMC		4
+#define BLKSZ_EXT_CSD		512
 #define MRVL_OCTEONTX2_96XX_PARTNUM 0xB2
 
 /* Subsystem Device ID */
@@ -65,7 +66,7 @@
 #define PS_2500			(2500)
 #define PS_800			(800)
 #define PS_400			(400)
-#define MAX_NO_OF_TAPS		(63)
+#define MAX_NO_OF_TAPS		64
 
 /* Macros to enable/disable clks */
 #define CLK_ON			0
@@ -124,12 +125,7 @@ struct cvm_mmc_host {
 	struct clk *clk;
 	int sys_freq;
 	int max_freq;
-
-	struct mmc_request *current_req;
-	struct sg_mapping_iter smi;
-	bool dma_active;
 	bool use_sg;
-
 	bool has_ciu3;
 	bool powered;
 	bool use_vqmmc; /* must disable slots over switch */
@@ -169,9 +165,13 @@ struct cvm_mmc_slot {
 	struct mmc_request *current_req;
 
 	u64 clock;
+	u32 ecount, gcount;
 
 	u64 cached_switch;
 	u64 cached_rca;
+
+	struct sg_mapping_iter smi;
+	bool dma_active;
 
 	u64 taps;			/* otx2: MIO_EMM_TIMING */
 	unsigned int cmd_cnt;		/* otx: sample cmd in delay */
@@ -183,8 +183,10 @@ struct cvm_mmc_slot {
 	int bus_id;
 	bool cmd6_pending;
 	u64 want_switch;
+	u32 hs400_tuning_block;		/* Block number used for tuning */
+	bool hs400_tuning_block_present;
 
-#define MMC_TIMINGS_COUNT	((MMC_TIMING_MMC_HS400) + 1)
+#define MMC_TIMINGS_COUNT      ((MMC_TIMING_MMC_HS400) + 1)
 	u32 data_out_taps_dly[MMC_TIMINGS_COUNT];
 	u32 cmd_out_taps_dly[MMC_TIMINGS_COUNT];
 	u32 cmd_in_taps_dly[MMC_TIMINGS_COUNT];
@@ -276,6 +278,9 @@ struct cvm_mmc_cr_mods {
 #define MIO_EMM_INT_CMD_DONE		BIT_ULL(1)
 #define MIO_EMM_INT_BUF_DONE		BIT_ULL(0)
 
+#define MIO_EMM_DMA_INT_FIFO		BIT_ULL(1)
+#define MIO_EMM_DMA_INT_DMA		BIT_ULL(0)
+
 #define MIO_EMM_RSP_STS_BUS_ID		GENMASK_ULL(61, 60)
 #define MIO_EMM_RSP_STS_CMD_VAL		BIT_ULL(59)
 #define MIO_EMM_RSP_STS_SWITCH_VAL	BIT_ULL(58)
@@ -324,7 +329,6 @@ struct cvm_mmc_cr_mods {
 irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id);
 int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host);
 int cvm_mmc_of_slot_remove(struct cvm_mmc_slot *slot);
-bool cvm_is_mmc_timing_ddr(struct cvm_mmc_slot *slot);
 
 extern const char *cvm_mmc_irq_names[];
 

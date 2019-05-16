@@ -44,6 +44,8 @@ static void thunder_mmc_int_enable(struct cvm_mmc_host *host, u64 val)
 {
 	writeq(val, host->base + MIO_EMM_INT(host));
 	writeq(val, host->base + MIO_EMM_INT_EN_SET(host));
+	writeq(MIO_EMM_DMA_INT_DMA,
+		host->dma_base + MIO_EMM_DMA_INT(host));
 }
 
 static int thunder_mmc_register_interrupts(struct cvm_mmc_host *host,
@@ -106,7 +108,8 @@ static void thunder_calibrate_mmc(struct cvm_mmc_host *host)
 		emm_io_ctl = readq(host->base + MIO_EMM_IO_CTL(host));
 		emm_switch = readq(host->base + MIO_EMM_SWITCH(host));
 		emm_wdog = readq(host->base + MIO_EMM_WDOG(host));
-		emm_sts_mask = readq(host->base + MIO_EMM_STS_MASK(host));
+		emm_sts_mask =
+			readq(host->base + MIO_EMM_STS_MASK(host));
 		emm_debug = readq(host->base + MIO_EMM_DEBUG(host));
 		emm_timing = readq(host->base + MIO_EMM_TIMING(host));
 		emm_rca = readq(host->base + MIO_EMM_RCA(host));
@@ -155,7 +158,8 @@ static void thunder_calibrate_mmc(struct cvm_mmc_host *host)
 		writeq(emm_rca, host->base + MIO_EMM_RCA(host));
 		writeq(emm_timing, host->base + MIO_EMM_TIMING(host));
 		writeq(emm_debug, host->base + MIO_EMM_DEBUG(host));
-		writeq(emm_sts_mask, host->base + MIO_EMM_STS_MASK(host));
+		writeq(emm_sts_mask,
+			host->base + MIO_EMM_STS_MASK(host));
 		writeq(emm_wdog, host->base + MIO_EMM_WDOG(host));
 		writeq(emm_switch, host->base + MIO_EMM_SWITCH(host));
 		writeq(emm_io_ctl, host->base + MIO_EMM_IO_CTL(host));
@@ -197,7 +201,7 @@ static int thunder_mmc_probe(struct pci_dev *pdev,
 	if (ret)
 		return ret;
 
-	ret = pcim_request_all_regions(pdev, KBUILD_MODNAME);
+	ret = pci_request_regions(pdev, KBUILD_MODNAME);
 	if (ret)
 		return ret;
 
@@ -237,21 +241,7 @@ static int thunder_mmc_probe(struct pci_dev *pdev,
 	host->big_dma_addr = true;
 	host->need_irq_handler_lock = true;
 	host->last_slot = -1;
-	host->max_freq = MHZ_52;
 
-	if (ret)
-		goto error;
-
-	/*
-	 * Clear out any pending interrupts that may be left over from
-	 * bootloader. Writing 1 to the bits clears them.
-	 */
-	writeq(0x1ff, host->base + MIO_EMM_INT(host));
-	writeq(0x1ff, host->base + MIO_EMM_DMA_INT_ENA_W1C(host));
-	/* Clear DMA FIFO */
-	writeq(BIT_ULL(16), host->base + MIO_EMM_DMA_FIFO_CFG(host));
-
-	ret = thunder_mmc_register_interrupts(host, pdev);
 	if (ret)
 		goto error;
 
@@ -290,6 +280,21 @@ static int thunder_mmc_probe(struct pci_dev *pdev,
 	default:
 		break;
 	}
+	/*
+	 * Clear out any pending interrupts that may be left over from
+	 * bootloader. Writing 1 to the bits clears them.
+	 * Clear DMA FIFO after IRQ disable, then stub any dangling events
+	 */
+	writeq(~0, host->base + MIO_EMM_INT(host));
+	writeq(~0, host->dma_base + MIO_EMM_DMA_INT_ENA_W1C(host));
+	writeq(~0, host->base + MIO_EMM_INT_EN_CLR(host));
+	writeq(MIO_EMM_DMA_FIFO_CFG_CLR,
+		host->dma_base + MIO_EMM_DMA_FIFO_CFG(host));
+	writeq(~0, host->dma_base + MIO_EMM_DMA_INT(host));
+
+	ret = thunder_mmc_register_interrupts(host, pdev);
+	if (ret)
+		goto error;
 
 	/* Run the calibration to calculate per tap delay that would be
 	 * used to evaluate values. These values would be programmed in
@@ -297,7 +302,7 @@ static int thunder_mmc_probe(struct pci_dev *pdev,
 	 */
 	thunder_calibrate_mmc(host);
 
-	for_each_child_of_node(node, child_node) {
+	for_each_available_child_of_node(node, child_node) {
 		/*
 		 * mmc_of_parse and devm* require one device per slot.
 		 * Create a dummy device per slot and set the node pointer to
@@ -335,6 +340,7 @@ error:
 		}
 	}
 	clk_disable_unprepare(host->clk);
+	pci_release_regions(pdev);
 	return ret;
 }
 
@@ -352,10 +358,14 @@ static void thunder_mmc_remove(struct pci_dev *pdev)
 	}
 
 	dma_cfg = readq(host->dma_base + MIO_EMM_DMA_CFG(host));
-	dma_cfg &= ~MIO_EMM_DMA_CFG_EN;
+	dma_cfg |= MIO_EMM_DMA_CFG_CLR;
 	writeq(dma_cfg, host->dma_base + MIO_EMM_DMA_CFG(host));
+	do {
+		dma_cfg = readq(host->dma_base + MIO_EMM_DMA_CFG(host));
+	} while (dma_cfg & MIO_EMM_DMA_CFG_EN);
 
 	clk_disable_unprepare(host->clk);
+	pci_release_regions(pdev);
 }
 
 static const struct pci_device_id thunder_mmc_id_table[] = {
