@@ -163,6 +163,7 @@ struct cvm_mmc_host {
 struct cvm_mmc_slot {
 	struct mmc_host *mmc;		/* slot-level mmc_core object */
 	struct cvm_mmc_host *host;	/* common hw for all slots */
+	struct mmc_request *current_req;
 
 	u64 clock;
 
@@ -177,10 +178,21 @@ struct cvm_mmc_slot {
 	int slew;			/* clock skew */
 
 	int bus_id;
-	u32 cmd_out_hs200_dly;		/* Normally 800ps */
-	u32 data_out_hs200_dly;		/* Normally 800ps */
-	u32 cmd_out_hs400_dly;		/* Normally 800ps */
-	u32 data_out_hs400_dly;		/* Normally 400ps */
+	bool cmd6_pending;
+	u64 want_switch;
+
+#define MMC_TIMINGS_COUNT	((MMC_TIMING_MMC_HS400) + 1)
+	u32 data_out_taps_dly[MMC_TIMINGS_COUNT];
+	u32 cmd_out_taps_dly[MMC_TIMINGS_COUNT];
+	u32 cmd_in_taps_dly[MMC_TIMINGS_COUNT];
+	u32 data_in_taps_dly[MMC_TIMINGS_COUNT];
+	/*
+	 * Flags indicate input timings modified by user.
+	 * Flag is set when cmd-in-XXX or data-in-XXX value is set for given
+	 * mode in DT. They can be used to control behavior of the timings
+	 * tuning algorithm.
+	 */
+	u32 in_timings_ctl;
 };
 
 struct cvm_mmc_cr_type {
@@ -292,9 +304,11 @@ struct cvm_mmc_cr_mods {
 #define MIO_EMM_SWITCH_ERR0		BIT_ULL(58)
 #define MIO_EMM_SWITCH_ERR1		BIT_ULL(57)
 #define MIO_EMM_SWITCH_ERR2		BIT_ULL(56)
-#define MIO_EMM_SWITCH_HS_TIMING	BIT_ULL(48)
-#define MIO_EMM_SWITCH_HS200_TIMING	BIT_ULL(49)
+#define MIO_EMM_SWITCH_ERRS		GENMASK_ULL(58, 56)
 #define MIO_EMM_SWITCH_HS400_TIMING	BIT_ULL(50)
+#define MIO_EMM_SWITCH_HS200_TIMING	BIT_ULL(49)
+#define MIO_EMM_SWITCH_HS_TIMING	BIT_ULL(48)
+#define MIO_EMM_SWITCH_TIMING		GENMASK_ULL(50, 48)
 #define MIO_EMM_SWITCH_BUS_WIDTH	GENMASK_ULL(42, 40)
 #define MIO_EMM_SWITCH_POWER_CLASS	GENMASK_ULL(35, 32)
 #define MIO_EMM_SWITCH_CLK		GENMASK_ULL(31, 0)
@@ -307,6 +321,7 @@ struct cvm_mmc_cr_mods {
 irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id);
 int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host);
 int cvm_mmc_of_slot_remove(struct cvm_mmc_slot *slot);
+bool cvm_is_mmc_timing_ddr(struct cvm_mmc_slot *slot);
 
 extern const char *cvm_mmc_irq_names[];
 
