@@ -122,6 +122,73 @@ static struct cvm_mmc_cr_type cvm_mmc_cr_types[] = {
 	{0, 0}		/* CMD63 */
 };
 
+/*
+ * EMM_CMD hold time from rising edge of EMMC_CLK.
+ * Typically 3.0 ns at frequencies < 26 MHz.
+ * Typically 3.0 ns at frequencies <= 52 MHz SDR.
+ * Typically 2.5 ns at frequencies <= 52 MHz DDR.
+ * Typically 0.8 ns at frequencies > 52 MHz SDR.
+ * Typically 0.8 ns at frequencies > 52 MHz DDR.
+ *
+ * Values are expressed in picoseconds (ps)
+ */
+static const u32 default_cmd_out_taps_dly[MMC_TIMINGS_COUNT] = {
+	5000, /* Legacy */
+	2500, /* MMC_HS */
+	2000, /* SD_HS */
+	3000, /* UHS_SDR12 */
+	2000, /* UHS_SDR25 */
+	2000, /* UHS_SDR50 */
+	 800, /* UHS_SDR104 */
+	1500, /* UHS_DDR50 */
+	1500, /* MMC_DDR52 */
+	 800, /* HS200 */
+	 800  /* HS400 */
+};
+
+/* Hints are expressed as number of taps (clock cycles) */
+static const u32 default_hints_taps_dly[MMC_TIMINGS_COUNT] = {
+	39, /* Legacy */
+	32, /* MMC_HS */
+	26, /* SD_HS */
+	39, /* UHS_SDR12 */
+	26, /* UHS_SDR25 */
+	26, /* UHS_SDR50 */
+	10, /* UHS_SDR104 */
+	20, /* UHS_DDR50 */
+	20, /* MMC_DDR52 */
+	10, /* HS200 */
+	10  /* HS400 */
+};
+
+static const u32 default_cmd_in_taps_dly[MMC_TIMINGS_COUNT] = {
+	4000, /* Legacy */
+	4000, /* MMC_HS */
+	4000, /* SD_HS */
+	4000, /* UHS_SDR12 */
+	4000, /* UHS_SDR25 */
+	4000, /* UHS_SDR50 */
+	4000, /* UHS_SDR104 */
+	4000, /* UHS_DDR50 */
+	4000, /* MMC_DDR52 */
+	4000, /* HS200 */
+	4000  /* HS400 */
+};
+
+static const char * const mmc_modes_name[MMC_TIMINGS_COUNT] = {
+	"Legacy",
+	"MMC HS",
+	"SD HS",
+	"SD UHS SDR12",
+	"SD UHS SDR25",
+	"SD UHS SDR50",
+	"SD UHS SDR104",
+	"SD UHS DDR50",
+	"MMC DDR52",
+	"MMC HS200",
+	"MMC HS400"
+};
+
 static int tapdance;
 module_param(tapdance, int, 0644);
 MODULE_PARM_DESC(tapdance, "adjust bus-timing: (0=mid-eye, positive=Nth_fastest_tap)");
@@ -137,6 +204,23 @@ MODULE_PARM_DESC(fixed_timing, "use fixed data_/cmd_out taps");
 static bool ddr_cmd_taps;
 module_param(ddr_cmd_taps, bool, 0644);
 MODULE_PARM_DESC(ddr_cmd_taps, "reduce cmd_out_taps in DDR modes, as before");
+
+static bool __cvm_is_mmc_timing_ddr(unsigned char timing)
+{
+	switch (timing) {
+	case MMC_TIMING_UHS_DDR50:
+	case MMC_TIMING_MMC_DDR52:
+	case MMC_TIMING_MMC_HS400:
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool cvm_is_mmc_timing_ddr(struct cvm_mmc_slot *slot)
+{
+	return __cvm_is_mmc_timing_ddr(slot->mmc->ios.timing);
+}
 
 static void cvm_mmc_clk_config(struct cvm_mmc_host *host, bool flag)
 {
@@ -228,75 +312,29 @@ static int cvm_mmc_configure_delay(struct cvm_mmc_slot *slot)
 			FIELD_PREP(MIO_EMM_SAMPLE_DAT_CNT, slot->data_cnt);
 		writeq(emm_sample, host->base + MIO_EMM_SAMPLE(host));
 	} else {
-		int half = MAX_NO_OF_TAPS / 2;
-		int cin = FIELD_GET(MIO_EMM_TIMING_CMD_IN, slot->taps);
-		int din = FIELD_GET(MIO_EMM_TIMING_DATA_IN, slot->taps);
-		int cout, dout;
+		int cin, din, cout, dout;
 
-		if (!slot->taps)
-			cin = din = half;
-		/*
-		 * EMM_CMD hold time from rising edge of EMMC_CLK.
-		 * Typically 3.0 ns at frequencies < 26 MHz.
-		 * Typically 3.0 ns at frequencies <= 52 MHz SDR.
-		 * Typically 2.5 ns at frequencies <= 52 MHz DDR.
-		 * Typically 0.8 ns at frequencies > 52 MHz SDR.
-		 * Typically 0.8 ns at frequencies > 52 MHz DDR.
-		 *
-		 * Note that in DDR cases typically the data hold time is
-		 * half of the command hold time.
-		 */
-		switch (mmc->ios.timing) {
-		default:
-		case MMC_TIMING_LEGACY:
-			if (mmc->card && mmc_card_mmc(mmc->card))
-				cout = tout(slot, 5000, 39);
-			else
-				cout = tout(slot, 8000, 63);
-			dout = cout;
-			mode = "legacy";
-			break;
-		case MMC_TIMING_UHS_SDR12:
-			cout = tout(slot, 3000, 39);
-			dout = cout;
-			mode = "SDR 12";
-			break;
-		case MMC_TIMING_MMC_HS:
-			cout = tout(slot, 2500, 32);
-			dout = cout;
-			mode = "MMC HS";
-			break;
-		case MMC_TIMING_SD_HS:
-		case MMC_TIMING_UHS_SDR25:
-		case MMC_TIMING_UHS_SDR50:
-			cout = tout(slot, 2000, 26);
-			dout = cout;
-			mode = "SD HS/25/50";
-			break;
-		case MMC_TIMING_UHS_DDR50:
-		case MMC_TIMING_MMC_DDR52:
-			mode = "SD DDR50/MMC DDR52";
-			cout = tout(slot, 1500, 20);
-			dout = cout / 2;
-			if (ddr_cmd_taps)
-				cout = cout / 2;
-			break;
-		case MMC_TIMING_UHS_SDR104:
-			cout = tout(slot, 800, 10);
-			dout = cout;
-			mode = "SD UHS104";
-			break;
-		case MMC_TIMING_MMC_HS200:
-			mode = "MMC HS200";
-			cout = tout(slot, slot->cmd_out_hs200_dly, 10);
-			dout = tout(slot, slot->data_out_hs200_dly, 10);
-			break;
-		case MMC_TIMING_MMC_HS400:
-			mode = "MMC HS400";
-			cout = tout(slot, slot->cmd_out_hs400_dly, 10);
-			dout = tout(slot, slot->data_out_hs400_dly, 10);
-			break;
-		}
+		dev_dbg(host->dev,
+			"%s: mode=%s, cmd_in=%ups, data_in=%ups, cmd_out=%ups, data_out=%ups\n",
+			__func__, mmc_modes_name[mmc->ios.timing],
+			slot->cmd_in_taps_dly[mmc->ios.timing],
+			slot->data_in_taps_dly[mmc->ios.timing],
+			slot->cmd_out_taps_dly[mmc->ios.timing],
+			slot->data_out_taps_dly[mmc->ios.timing]);
+		/* Configure timings */
+		cin = tout(slot,
+			slot->cmd_in_taps_dly[mmc->ios.timing],
+			MAX_NO_OF_TAPS / 2);
+		din = tout(slot,
+			slot->data_in_taps_dly[mmc->ios.timing],
+			MAX_NO_OF_TAPS / 2);
+		cout = tout(slot,
+			slot->cmd_out_taps_dly[mmc->ios.timing],
+			default_hints_taps_dly[mmc->ios.timing]);
+		dout = tout(slot,
+			slot->data_out_taps_dly[mmc->ios.timing],
+			default_hints_taps_dly[mmc->ios.timing]);
+		mode = mmc_modes_name[mmc->ios.timing];
 
 		dev_dbg(host->dev,
 			"%s: command in tap: %d, command out tap: %d, data in tap: %d, data out tap: %d\n",
@@ -372,14 +410,14 @@ static void check_switch_errors(struct cvm_mmc_host *host)
 		dev_err(host->dev, "Switch bus width error\n");
 }
 
-static void clear_bus_id(u64 *reg)
+static inline void clear_bus_id(u64 *reg)
 {
 	u64 bus_id_mask = GENMASK_ULL(61, 60);
 
 	*reg &= ~bus_id_mask;
 }
 
-static void set_bus_id(u64 *reg, int bus_id)
+static inline void set_bus_id(u64 *reg, int bus_id)
 {
 	clear_bus_id(reg);
 	*reg |= FIELD_PREP(GENMASK(61, 60), bus_id);
@@ -390,25 +428,69 @@ static int get_bus_id(u64 reg)
 	return FIELD_GET(GENMASK_ULL(61, 60), reg);
 }
 
-/*
- * We never set the switch_exe bit since that would interfere
- * with the commands send by the MMC core.
- */
-static void do_switch(struct cvm_mmc_host *host, u64 emm_switch)
+/* save old slot details, switch power */
+static bool pre_switch(struct cvm_mmc_host *host, u64 emm_switch)
 {
-	int retries = 100;
-	u64 rsp_sts;
-	int bus_id;
+	int bus_id = get_bus_id(emm_switch);
+	struct cvm_mmc_slot *slot = host->slot[bus_id];
+	struct cvm_mmc_slot *old_slot;
+	bool same_vqmmc = false;
 
-	/*
-	 * Modes setting only taken from slot 0. Work around that hardware
-	 * issue by first switching to slot 0.
+	if (host->last_slot == bus_id)
+		return false;
+
+	/* when VQMMC is switched, tri-state CMDn over any slot change
+	 * to avoid transient states on D0-7 or CLK from level-shifters
 	 */
-	bus_id = get_bus_id(emm_switch);
-	clear_bus_id(&emm_switch);
-	writeq(emm_switch, host->base + MIO_EMM_SWITCH(host));
+	if (host->use_vqmmc) {
+		writeq(1ull << 3, host->base + MIO_EMM_CFG(host));
+		udelay(10);
+	}
 
-	set_bus_id(&emm_switch, bus_id);
+	if (host->last_slot >= 0 && host->slot[host->last_slot]) {
+		old_slot = host->slot[host->last_slot];
+		old_slot->cached_switch =
+			readq(host->base + MIO_EMM_SWITCH(host));
+		old_slot->cached_rca = readq(host->base + MIO_EMM_RCA(host));
+
+		same_vqmmc = (slot->mmc->supply.vqmmc ==
+				old_slot->mmc->supply.vqmmc);
+		if (!same_vqmmc && !IS_ERR_OR_NULL(old_slot->mmc->supply.vqmmc))
+			regulator_disable(old_slot->mmc->supply.vqmmc);
+	}
+
+	if (!same_vqmmc && !IS_ERR_OR_NULL(slot->mmc->supply.vqmmc)) {
+		int e = regulator_enable(slot->mmc->supply.vqmmc);
+
+		if (e)
+			dev_err(host->dev, "mmc-slot@%d.vqmmc err %d\n",
+				bus_id, e);
+	}
+
+	host->last_slot = slot->bus_id;
+
+	return true;
+}
+
+static void post_switch(struct cvm_mmc_host *host, u64 emm_switch)
+{
+	int bus_id = get_bus_id(emm_switch);
+	struct cvm_mmc_slot *slot = host->slot[bus_id];
+
+	if (host->use_vqmmc) {
+		/* enable new CMDn */
+		writeq(1ull << bus_id, host->base + MIO_EMM_CFG(host));
+		udelay(10);
+	}
+
+	writeq(slot->cached_rca, host->base + MIO_EMM_RCA(host));
+}
+
+static inline void mode_switch(struct cvm_mmc_host *host, u64 emm_switch)
+{
+	u64 rsp_sts;
+	int retries = 100;
+
 	writeq(emm_switch, host->base + MIO_EMM_SWITCH(host));
 
 	/* wait for the switch to finish */
@@ -418,8 +500,38 @@ static void do_switch(struct cvm_mmc_host *host, u64 emm_switch)
 			break;
 		udelay(10);
 	} while (--retries);
+}
+
+/*
+ * We never set the switch_exe bit since that would interfere
+ * with the commands send by the MMC core.
+ */
+static void do_switch(struct cvm_mmc_host *host, u64 emm_switch)
+{
+	int bus_id = get_bus_id(emm_switch);
+	struct cvm_mmc_slot *slot = host->slot[bus_id];
+	bool slot_changed = pre_switch(host, emm_switch);
+
+	/*
+	 * Modes setting only taken from slot 0. Work around that hardware
+	 * issue by first switching to slot 0.
+	 */
+	if (bus_id) {
+		u64 switch0 = emm_switch;
+
+		clear_bus_id(&switch0);
+		mode_switch(host, switch0);
+	}
+
+	mode_switch(host, emm_switch);
 
 	check_switch_errors(host);
+	if (slot_changed)
+		post_switch(host, emm_switch);
+	if (slot) {
+		slot->cmd6_pending = false;
+		slot->cached_switch = emm_switch;
+	}
 }
 
 /* need to change hardware state to match software requirements? */
@@ -473,14 +585,11 @@ static void cvm_mmc_reset_bus(struct cvm_mmc_slot *slot)
 	u64 emm_switch, wdog;
 
 	emm_switch = readq(host->base + MIO_EMM_SWITCH(host));
-	emm_switch &= ~(MIO_EMM_SWITCH_EXE | MIO_EMM_SWITCH_ERR0 |
-			MIO_EMM_SWITCH_ERR1 | MIO_EMM_SWITCH_ERR2);
+	emm_switch &= ~(MIO_EMM_SWITCH_EXE | MIO_EMM_SWITCH_ERRS);
 	set_bus_id(&emm_switch, slot->bus_id);
 
 	wdog = readq(host->base + MIO_EMM_WDOG(host));
 	do_switch(host, emm_switch);
-
-	slot->cached_switch = emm_switch;
 	host->powered = true;
 
 	msleep(20);
@@ -492,27 +601,15 @@ static void cvm_mmc_reset_bus(struct cvm_mmc_slot *slot)
 static void cvm_mmc_switch_to(struct cvm_mmc_slot *slot)
 {
 	struct cvm_mmc_host *host = slot->host;
-	struct cvm_mmc_slot *old_slot;
-	u64 emm_switch;
 
 	if (slot->bus_id == host->last_slot)
 		return;
 
-	if (host->last_slot >= 0 && host->slot[host->last_slot]) {
-		old_slot = host->slot[host->last_slot];
-		old_slot->cached_switch = readq(host->base + MIO_EMM_SWITCH(host));
-		old_slot->cached_rca = readq(host->base + MIO_EMM_RCA(host));
-	}
-
-	writeq(slot->cached_rca, host->base + MIO_EMM_RCA(host));
-	emm_switch = slot->cached_switch;
-
-	do_switch(host, emm_switch);
+	do_switch(host, slot->cached_switch);
 	host->powered = true;
 
 	emmc_io_drive_setup(slot);
 	cvm_mmc_configure_delay(slot);
-	host->last_slot = slot->bus_id;
 }
 
 static void do_read(struct cvm_mmc_host *host, struct mmc_request *req,
@@ -660,13 +757,21 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 {
 	struct cvm_mmc_host *host = dev_id;
 	struct mmc_request *req;
+	struct cvm_mmc_slot *slot;
 	u64 emm_int, rsp_sts;
 	bool host_done;
+	int bus_id;
 
 	if (host->need_irq_handler_lock)
 		spin_lock(&host->irq_handler_lock);
 	else
 		__acquire(&host->irq_handler_lock);
+
+	rsp_sts = readq(host->base + MIO_EMM_RSP_STS(host));
+	bus_id = get_bus_id(rsp_sts);
+	slot = host->slot[bus_id];
+	if (slot)
+		req = slot->current_req;
 
 	/* Clear interrupt bits (write 1 clears ). */
 	emm_int = readq(host->base + MIO_EMM_INT(host));
@@ -678,8 +783,6 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 	req = host->current_req;
 	if (!req)
 		goto out;
-
-	rsp_sts = readq(host->base + MIO_EMM_RSP_STS(host));
 
 	/*
 	 * dma_pend means DMA has stalled with CRC errs.
@@ -730,6 +833,14 @@ irqreturn_t cvm_mmc_interrupt(int irq, void *dev_id)
 	if ((emm_int & MIO_EMM_INT_DMA_ERR) &&
 	    (rsp_sts & MIO_EMM_RSP_STS_DMA_PEND))
 		cleanup_dma(host, rsp_sts);
+
+	/* follow CMD6 timing/width with IMMEDIATE switch */
+	if (slot && slot->cmd6_pending) {
+		if (host_done && !req->cmd->error)
+			do_switch(host, slot->want_switch);
+		else if (slot)
+			slot->cmd6_pending = false;
+	}
 
 	host->current_req = NULL;
 	req->done(req);
@@ -991,6 +1102,51 @@ static void do_write_request(struct cvm_mmc_host *host, struct mmc_request *mrq)
 	sg_miter_stop(smi);
 }
 
+static void cvm_mmc_track_switch(struct cvm_mmc_slot *slot, u32 cmd_arg)
+{
+	u8 how = (cmd_arg >> 24) & 3;
+	u8 where = (u8)(cmd_arg >> 16);
+	u8 val = (u8)(cmd_arg >> 8);
+
+	slot->want_switch = slot->cached_switch;
+
+	/*
+	 * track ext_csd assignments (how==3) for critical entries
+	 * to make sure we follow up with MIO_EMM_SWITCH adjustment
+	 * before ANY mmc/core interaction at old settings.
+	 * Current mmc/core logic (linux 4.14) does not set/clear
+	 * bits (how = 1 or 2), which would require more complex
+	 * logic to track the intent of a change
+	 */
+
+	if (how != 3)
+		return;
+
+	switch (where) {
+	case EXT_CSD_BUS_WIDTH:
+		slot->want_switch &= ~MIO_EMM_SWITCH_BUS_WIDTH;
+		slot->want_switch |=
+			FIELD_PREP(MIO_EMM_SWITCH_BUS_WIDTH, val);
+		break;
+	case EXT_CSD_POWER_CLASS:
+		slot->want_switch &= ~MIO_EMM_SWITCH_POWER_CLASS;
+		slot->want_switch |=
+			FIELD_PREP(MIO_EMM_SWITCH_POWER_CLASS, val);
+		break;
+	case EXT_CSD_HS_TIMING:
+		slot->want_switch &= ~MIO_EMM_SWITCH_TIMING;
+		if (val)
+			slot->want_switch |=
+				FIELD_PREP(MIO_EMM_SWITCH_TIMING,
+					(1 << (val - 1)));
+		break;
+	default:
+		return;
+	}
+
+	slot->cmd6_pending = true;
+}
+
 static void cvm_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	struct cvm_mmc_slot *slot = mmc_priv(mmc);
@@ -1021,6 +1177,7 @@ static void cvm_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 
 	WARN_ON(host->current_req);
 	host->current_req = mrq;
+	mrq->host = mmc;
 
 	if (cmd->data) {
 		if (cmd->data->flags & MMC_DATA_READ)
@@ -1035,6 +1192,9 @@ static void cvm_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
 
 	host->dma_active = false;
 	host->int_enable(host, MIO_EMM_INT_CMD_DONE | MIO_EMM_INT_CMD_ERR);
+
+	if (cmd->opcode == MMC_SWITCH)
+		cvm_mmc_track_switch(slot, cmd->arg);
 
 	emm_cmd = FIELD_PREP(MIO_EMM_CMD_VAL, 1) |
 		  FIELD_PREP(MIO_EMM_CMD_CTYPE_XOR, mods.ctype_xor) |
@@ -1091,7 +1251,7 @@ static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 			cvm_mmc_reset_bus(slot);
 			if (host->global_pwr_gpiod)
 				host->set_shared_power(host, 0);
-			else if (!IS_ERR(mmc->supply.vmmc))
+			else if (!IS_ERR_OR_NULL(mmc->supply.vmmc))
 				mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, 0);
 			host->powered = false;
 		}
@@ -1105,7 +1265,7 @@ static void cvm_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 	if (ios->power_mode == MMC_POWER_UP) {
 		if (host->global_pwr_gpiod)
 			host->set_shared_power(host, 1);
-		else if (!IS_ERR(mmc->supply.vmmc))
+		else if (!IS_ERR_OR_NULL(mmc->supply.vmmc))
 			mmc_regulator_set_ocr(mmc, mmc->supply.vmmc, ios->vdd);
 	}
 
@@ -1231,7 +1391,7 @@ static int cvm_mmc_init_lowlevel(struct cvm_mmc_slot *slot)
 	struct cvm_mmc_host *host = slot->host;
 	u64 emm_switch;
 
-	/* Enable this bus slot. */
+	/* Enable this bus slot. Overridden when vqmmc-switching engaged */
 	host->emm_cfg |= (1ull << slot->bus_id);
 	writeq(host->emm_cfg, slot->host->base + MIO_EMM_CFG(host));
 	udelay(10);
@@ -1247,8 +1407,6 @@ static int cvm_mmc_init_lowlevel(struct cvm_mmc_slot *slot)
 	/* Make the changes take effect on this bus slot. */
 	set_bus_id(&emm_switch, slot->bus_id);
 	do_switch(host, emm_switch);
-
-	slot->cached_switch = emm_switch;
 	host->powered = true;
 
 	/*
@@ -1261,6 +1419,71 @@ static int cvm_mmc_init_lowlevel(struct cvm_mmc_slot *slot)
 	writeq(0xe4390080ull, host->base + MIO_EMM_STS_MASK(host));
 	writeq(1, host->base + MIO_EMM_RCA(host));
 	return 0;
+}
+
+/**
+ * Reads device tree entries for bus timings
+ *
+ * @param node device tree node for the slot
+ * @param slot the slot device
+ */
+static void cvm_mmc_of_parse_timings(const struct device_node *node,
+				     struct cvm_mmc_slot *slot)
+{
+	int ret;
+
+	/* Provide user overrides for default output timings */
+	of_property_read_u32(node, "marvell,cmd-out-hs200-dly",
+				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS200]);
+	of_property_read_u32(node, "marvell,data-out-hs200-dly",
+				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS200]);
+	of_property_read_u32(node, "marvell,cmd-out-hs400-dly",
+				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS400]);
+	of_property_read_u32(node, "marvell,data-out-hs400-dly",
+				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS400]);
+	of_property_read_u32(node, "marvell,cmd-out-hs-sdr-dly",
+				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_HS]);
+	of_property_read_u32(node, "marvell,data-out-hs-sdr-dly",
+				     &slot->data_out_taps_dly[MMC_TIMING_MMC_HS]);
+	of_property_read_u32(node, "marvell,cmd-out-hs-ddr-dly",
+				     &slot->cmd_out_taps_dly[MMC_TIMING_MMC_DDR52]);
+	of_property_read_u32(node, "marvell,data-out-hs-ddr-dly",
+				     &slot->data_out_taps_dly[MMC_TIMING_MMC_DDR52]);
+	of_property_read_u32(node, "marvell,cmd-out-legacy-dly",
+				     &slot->cmd_out_taps_dly[MMC_TIMING_LEGACY]);
+	of_property_read_u32(node, "marvell,data-out-legacy-dly",
+				     &slot->data_out_taps_dly[MMC_TIMING_LEGACY]);
+
+	/* Modify the input timings using user inputs */
+	ret = of_property_read_u32(node, "marvell,cmd-in-hs200-dly",
+				   &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS200]);
+	if (!ret)
+		slot->in_timings_ctl |= BIT(MMC_TIMING_MMC_HS200);
+	ret = of_property_read_u32(node, "marvell,data-in-hs200-dly",
+				   &slot->data_in_taps_dly[MMC_TIMING_MMC_HS200]);
+	if (!ret)
+		slot->in_timings_ctl |= BIT(MMC_TIMING_MMC_HS200);
+	ret = of_property_read_u32(node, "marvell,cmd-in-hs400-dly",
+				   &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS400]);
+	if (!ret)
+		slot->in_timings_ctl |= BIT(MMC_TIMING_MMC_HS400);
+	ret = of_property_read_u32(node, "marvell,data-in-hs400-dly",
+				   &slot->data_in_taps_dly[MMC_TIMING_MMC_HS400]);
+	if (!ret)
+		slot->in_timings_ctl |= BIT(MMC_TIMING_MMC_HS400);
+
+	of_property_read_u32(node, "marvell,cmd-in-hs-sdr-dly",
+				     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_HS]);
+	of_property_read_u32(node, "marvell,data-in-hs-sdr-dly",
+				     &slot->data_in_taps_dly[MMC_TIMING_MMC_HS]);
+	of_property_read_u32(node, "marvell,cmd-in-hs-ddr-dly",
+				     &slot->cmd_in_taps_dly[MMC_TIMING_MMC_DDR52]);
+	of_property_read_u32(node, "marvell,data-in-hs-ddr-dly",
+				     &slot->data_in_taps_dly[MMC_TIMING_MMC_DDR52]);
+	of_property_read_u32(node, "marvell,cmd-in-legacy-dly",
+				     &slot->cmd_in_taps_dly[MMC_TIMING_LEGACY]);
+	of_property_read_u32(node, "marvell,data-in-legacy-dly",
+				     &slot->data_in_taps_dly[MMC_TIMING_LEGACY]);
 }
 
 static int cvm_mmc_of_parse(struct device *dev, struct cvm_mmc_slot *slot)
@@ -1295,7 +1518,7 @@ static int cvm_mmc_of_parse(struct device *dev, struct cvm_mmc_slot *slot)
 	 * Legacy Octeon firmware has no regulator entry, fall-back to
 	 * a hard-coded voltage to get a sane OCR.
 	 */
-	if (IS_ERR(mmc->supply.vmmc))
+	if (IS_ERR_OR_NULL(mmc->supply.vmmc))
 		mmc->ocr_avail = MMC_VDD_32_33 | MMC_VDD_33_34;
 
 	/* Common MMC bindings */
@@ -1312,18 +1535,8 @@ static int cvm_mmc_of_parse(struct device *dev, struct cvm_mmc_slot *slot)
 			mmc->caps |= MMC_CAP_4_BIT_DATA;
 	}
 
-	slot->cmd_out_hs200_dly = PS_800;
-	slot->data_out_hs200_dly = PS_800;
-	of_property_read_u32(node, "marvell,cmd-out-hs200-dly",
-				     &slot->cmd_out_hs200_dly);
-	of_property_read_u32(node, "marvell,data-out-hs200-dly",
-				     &slot->data_out_hs200_dly);
-	slot->cmd_out_hs400_dly = PS_800;
-	slot->data_out_hs400_dly = PS_400;
-	of_property_read_u32(node, "marvell,cmd-out-hs400-dly",
-				     &slot->cmd_out_hs400_dly);
-	of_property_read_u32(node, "marvell,data-out-hs400-dly",
-				     &slot->data_out_hs400_dly);
+	/* Configure bus timings */
+	cvm_mmc_of_parse_timings(node, slot);
 
 	max_frequency = max_supported_frequency(slot->host);
 
@@ -1368,7 +1581,7 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 	struct cvm_mmc_slot *slot;
 	struct mmc_host *mmc;
 	struct iommu_domain *dom;
-	int ret, id;
+	int ret, id, i;
 
 	mmc = devm_mmc_alloc_host(dev, sizeof(*slot));
 	if (!mmc)
@@ -1377,6 +1590,29 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 	slot = mmc_priv(mmc);
 	slot->mmc = mmc;
 	slot->host = host;
+
+	/*
+	 * Initialize output timings for the bus.
+	 * DAT[0..7] timings are half of CMD line timings in case of DDR mode.
+	 */
+	memcpy(slot->cmd_out_taps_dly, default_cmd_out_taps_dly,
+	       sizeof(slot->cmd_out_taps_dly));
+
+	for (i = 0; i < MMC_TIMINGS_COUNT; i++) {
+		u32 val = slot->cmd_out_taps_dly[i];
+
+		if (__cvm_is_mmc_timing_ddr(i))
+			val = DIV_ROUND_UP(val, 2);
+		slot->data_out_taps_dly[i] = val;
+	}
+	/* Initialize input timings */
+	memcpy(slot->cmd_in_taps_dly, default_cmd_in_taps_dly,
+	       sizeof(slot->cmd_in_taps_dly));
+	/* Input timings for DAT lines are the same as CMD line timings */
+	memcpy(slot->data_in_taps_dly, default_cmd_in_taps_dly,
+	       sizeof(slot->data_in_taps_dly));
+	/* Mark all timings as defaults */
+	slot->in_timings_ctl = 0;
 
 	ret = cvm_mmc_of_parse(dev, slot);
 	if (ret < 0)
@@ -1433,6 +1669,7 @@ int cvm_mmc_of_slot_probe(struct device *dev, struct cvm_mmc_host *host)
 
 	host->acquire_bus(host);
 	host->slot[id] = slot;
+	host->use_vqmmc |= !IS_ERR_OR_NULL(slot->mmc->supply.vqmmc);
 	cvm_mmc_init_lowlevel(slot);
 	cvm_mmc_switch_to(slot);
 	host->release_bus(host);
