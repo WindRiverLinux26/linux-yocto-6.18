@@ -255,7 +255,7 @@ static int s10_ops_write_init(struct fpga_manager *mgr,
 		kbuf = stratix10_svc_allocate_memory(priv->chan, SVC_BUF_SIZE);
 		if (IS_ERR(kbuf)) {
 			s10_free_buffers(mgr);
-			ret = PTR_ERR(kbuf);
+			ret = -ENOMEM;
 			goto init_error;
 		}
 
@@ -263,10 +263,11 @@ static int s10_ops_write_init(struct fpga_manager *mgr,
 		priv->svc_bufs[i].lock = 0;
 	}
 
-	return 0;
+	goto init_done;
 
 init_error:
 	stratix10_svc_done(priv->chan);
+init_done:
 	return ret;
 }
 
