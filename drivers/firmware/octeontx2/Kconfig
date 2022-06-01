@@ -26,4 +26,15 @@ config MARVELL_UB_GEN_DRIVER
 	  By default the drvier handles CN9X and CN10X platforms.
 	  If unsure, say Y here.
 
+config MARVELL_MEMTEST
+	tristate "Memory POST configuration utility"
+	depends on HAVE_ARM_SMCCC
+	select MARVELL_UB_GEN_DRIVER
+	default n
+	help
+	  This option enables a module that provides sysfs entries to manipulate
+	  configuration of the power-on self test for memory executed
+	  at warm and cold boot.
+	  If unsure, say N here.
+
 endif # MARVELL_UB
