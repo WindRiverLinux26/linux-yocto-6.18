@@ -11,6 +11,8 @@
 #include <crypto/xts.h>
 #include <crypto/gcm.h>
 #include <crypto/ctr.h>
+#include <crypto/chacha.h>
+#include <crypto/poly1305.h>
 #include <crypto/scatterwalk.h>
 #include <linux/sort.h>
 #include <linux/module.h>
@@ -21,8 +23,10 @@
 
 /* Size of salt in AES GCM mode */
 #define AES_GCM_SALT_SIZE 4
+/* Size of IV in RFC4106 AES GCM mode */
+#define AES_RFC4106_GCM_IV_SIZE 8
 /* Size of IV in AES GCM mode */
-#define AES_GCM_IV_SIZE 8
+#define AES_GCM_IV_SIZE 12
 /* Size of ICV (Integrity Check Value) in AES GCM mode */
 #define AES_GCM_ICV_SIZE 16
 /* Offset of IV in AES GCM mode */
@@ -83,6 +87,16 @@ static inline int get_se_device(struct pci_dev **pdev, int *cpu_num)
 int otx2_cpt_dev_get(struct pci_dev **pdev, int *cpu_num)
 {
 	return get_se_device(pdev, cpu_num);
+}
+
+/* taken from crypto/ccm.c */
+static inline int crypto_ccm_check_iv(const u8 *iv)
+{
+	/* 2 <= L <= 8, so 1 <= L' <= 7. */
+	if (iv[0] < 1 || iv[0] > 7)
+		return -EINVAL;
+
+	return 0;
 }
 
 static inline int validate_hmac_cipher_null(struct otx2_cpt_req_info *cpt_req)
@@ -657,6 +671,10 @@ static int cpt_aead_init(struct crypto_aead *atfm, u8 cipher_type, u8 mac_type)
 	case OTX2_CPT_SHA512:
 		ctx->hashalg = crypto_alloc_shash("sha512", 0, 0);
 		break;
+
+	case OTX2_CPT_POLY1305:
+		ctx->hashalg = crypto_alloc_shash("poly1305", 0, 0);
+		break;
 	}
 
 	if (IS_ERR(ctx->hashalg))
@@ -704,7 +722,9 @@ static int cpt_aead_init(struct crypto_aead *atfm, u8 cipher_type, u8 mac_type)
 		break;
 	case OTX2_CPT_AES_GCM:
 	case OTX2_CPT_AES_CTR:
+	case OTX2_CPT_AES_CCM:
 	case OTX2_CPT_CIPHER_NULL:
+	case OTX2_CPT_CHACHA20:
 		ctx->enc_align_len = 1;
 		break;
 	}
@@ -762,8 +782,19 @@ static int otx2_cpt_aead_ecb_null_sha512_init(struct crypto_aead *tfm)
 	return cpt_aead_init(tfm, OTX2_CPT_CIPHER_NULL, OTX2_CPT_SHA512);
 }
 
+static int otx2_cpt_aead_rfc4106_gcm_aes_init(struct crypto_aead *tfm)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
+
+	ctx->is_rfc4106_gcm = true;
+	return cpt_aead_init(tfm, OTX2_CPT_AES_GCM, OTX2_CPT_MAC_NULL);
+}
+
 static int otx2_cpt_aead_gcm_aes_init(struct crypto_aead *tfm)
 {
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx(tfm);
+
+	ctx->is_rfc4106_gcm = false;
 	return cpt_aead_init(tfm, OTX2_CPT_AES_GCM, OTX2_CPT_MAC_NULL);
 }
 
@@ -787,6 +818,27 @@ static int otx2_cpt_aead_rfc3686_ctr_aes_sha512_init(struct crypto_aead *tfm)
 	return cpt_aead_init(tfm, OTX2_CPT_AES_CTR, OTX2_CPT_SHA512);
 }
 
+static int otx2_cpt_aead_ccm_aes_init(struct crypto_aead *tfm)
+{
+	return cpt_aead_init(tfm, OTX2_CPT_AES_CCM, OTX2_CPT_MAC_NULL);
+}
+
+static int otx2_cpt_aead_rfc7539_chacha20_poly1305_esp_init(struct crypto_aead *tfm)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
+
+	ctx->is_chacha20_poly1305_esp = true;
+	return cpt_aead_init(tfm, OTX2_CPT_CHACHA20, OTX2_CPT_POLY1305);
+}
+
+static int otx2_cpt_aead_rfc7539_chacha20_poly1305_init(struct crypto_aead *tfm)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
+
+	ctx->is_chacha20_poly1305_esp = false;
+	return cpt_aead_init(tfm, OTX2_CPT_CHACHA20, OTX2_CPT_POLY1305);
+}
+
 static void otx2_cpt_aead_exit(struct crypto_aead *tfm)
 {
 	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
@@ -808,8 +860,36 @@ static int otx2_cpt_aead_gcm_set_authsize(struct crypto_aead *tfm,
 {
 	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
 
-	if (crypto_rfc4106_check_authsize(authsize))
+	if (ctx->is_rfc4106_gcm && crypto_rfc4106_check_authsize(authsize))
 		return -EINVAL;
+	else if (crypto_gcm_check_authsize(authsize))
+		return -EINVAL;
+
+	tfm->authsize = authsize;
+	/* Set authsize for fallback case */
+	if (ctx->fbk_cipher)
+		ctx->fbk_cipher->authsize = authsize;
+
+	return 0;
+}
+
+static int otx2_cpt_aead_ccm_set_authsize(struct crypto_aead *tfm,
+					  unsigned int authsize)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(tfm);
+
+	switch (authsize) {
+	case 4:
+	case 6:
+	case 8:
+	case 10:
+	case 12:
+	case 14:
+	case 16:
+		break;
+	default:
+		return -EINVAL;
+	}
 
 	tfm->authsize = authsize;
 	/* Set authsize for fallback case */
@@ -822,6 +902,18 @@ static int otx2_cpt_aead_gcm_set_authsize(struct crypto_aead *tfm,
 static int otx2_cpt_aead_set_authsize(struct crypto_aead *tfm,
 				      unsigned int authsize)
 {
+	tfm->authsize = authsize;
+
+	return 0;
+}
+
+static int
+otx2_cpt_aead_rfc7539_chacha20_poly1305_set_authsize(struct crypto_aead *tfm,
+						     unsigned int authsize)
+{
+	if (authsize != POLY1305_DIGEST_SIZE)
+		return -EINVAL;
+
 	tfm->authsize = authsize;
 
 	return 0;
@@ -1040,9 +1132,9 @@ static int otx2_cpt_aead_ecb_null_sha_setkey(struct crypto_aead *cipher,
 	return otx2_cpt_aead_cbc_aes_sha_setkey(cipher, key, keylen);
 }
 
-static int otx2_cpt_aead_gcm_aes_setkey(struct crypto_aead *cipher,
-					const unsigned char *key,
-					unsigned int keylen)
+static int otx2_cpt_aead_rfc4106_gcm_aes_setkey(struct crypto_aead *cipher,
+						const unsigned char *key,
+						unsigned int keylen)
 {
 	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(cipher);
 
@@ -1074,6 +1166,57 @@ static int otx2_cpt_aead_gcm_aes_setkey(struct crypto_aead *cipher,
 	return crypto_aead_setkey(ctx->fbk_cipher, key, keylen);
 }
 
+static int otx2_cpt_aead_gcm_aes_setkey(struct crypto_aead *cipher,
+					const unsigned char *key,
+					unsigned int keylen)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx(cipher);
+
+	switch (keylen) {
+	case AES_KEYSIZE_128:
+		ctx->key_type = OTX2_CPT_AES_128_BIT;
+		ctx->enc_key_len = AES_KEYSIZE_128;
+		break;
+	case AES_KEYSIZE_192:
+		ctx->key_type = OTX2_CPT_AES_192_BIT;
+		ctx->enc_key_len = AES_KEYSIZE_192;
+		break;
+	case AES_KEYSIZE_256:
+		ctx->key_type = OTX2_CPT_AES_256_BIT;
+		ctx->enc_key_len = AES_KEYSIZE_256;
+		break;
+	default:
+		/* Invalid key and salt length */
+		return -EINVAL;
+	}
+
+	/* Store encryption key */
+	memcpy(ctx->key, key, keylen);
+
+	return crypto_aead_setkey(ctx->fbk_cipher, key, keylen);
+}
+
+static int
+otx2_cpt_aead_rfc7539_chacha20_poly1305_setkey(struct crypto_aead *cipher,
+					       const unsigned char *key,
+					       unsigned int keylen)
+{
+	struct otx2_cpt_aead_ctx *ctx = crypto_aead_ctx_dma(cipher);
+	unsigned int ivsize = crypto_aead_ivsize(cipher);
+	unsigned int saltlen = CHACHAPOLY_IV_SIZE - ivsize;
+
+	if (keylen != CHACHA_KEY_SIZE + saltlen)
+		return -EINVAL;
+
+	ctx->key_type = OTX2_CPT_AES_256_BIT;
+	ctx->enc_key_len = keylen - saltlen;
+
+	/* Store encryption key */
+	memcpy(ctx->key, key, keylen);
+
+	return crypto_aead_setkey(ctx->fbk_cipher, key, keylen);
+}
+
 static inline int create_aead_ctx_hdr(struct aead_request *req, u32 enc,
 				      u32 *argcnt)
 {
@@ -1083,13 +1226,39 @@ static inline int create_aead_ctx_hdr(struct aead_request *req, u32 enc,
 	struct otx2_cpt_req_info *req_info = &rctx->cpt_req;
 	struct otx2_cpt_fc_ctx *fctx = &rctx->fctx;
 	int mac_len = crypto_aead_authsize(tfm);
-	int ds;
+	u8 minor_op = 0;
+	int ds, rc;
 
 	rctx->ctrl_word.e.enc_data_offset = req->assoclen;
 
+	/* Support association length up to 1024-Bytes */
+	if (req->assoclen > 1024)
+		return -EINVAL;
+
 	switch (ctx->cipher_type) {
+	case OTX2_CPT_CHACHA20:
+		fctx->enc.enc_ctrl.e.enc_cipher = ctx->cipher_type;
+		fctx->enc.enc_ctrl.e.mac_type = ctx->mac_type;
+
+		/* Copy encryption key to context */
+		memcpy(fctx->enc.encr_key, ctx->key, ctx->enc_key_len);
+		if (ctx->is_chacha20_poly1305_esp) {
+			/* Copy salt to context */
+			memcpy(fctx->enc.encr_iv, ctx->key + ctx->enc_key_len, 4);
+
+			fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_DPTR;
+			rctx->ctrl_word.e.iv_offset = req->assoclen - AES_GCM_IV_OFFSET;
+		} else {
+			fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_CPTR;
+			memcpy(fctx->enc.encr_iv, req->iv, crypto_aead_ivsize(tfm));
+			/* 12-byte IV */
+			minor_op = 1 << 5;
+		}
+
+		break;
+
 	case OTX2_CPT_AES_CTR:
-		if (req->assoclen > 248 || !IS_ALIGNED(req->assoclen, 8))
+		if (is_dev_otx2(ctx->pdev) && !IS_ALIGNED(req->assoclen, 8))
 			return -EINVAL;
 
 		fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_CPTR;
@@ -1115,7 +1284,7 @@ static inline int create_aead_ctx_hdr(struct aead_request *req, u32 enc,
 		break;
 
 	case OTX2_CPT_AES_CBC:
-		if (req->assoclen > 248 || !IS_ALIGNED(req->assoclen, 8))
+		if (is_dev_otx2(ctx->pdev) && !IS_ALIGNED(req->assoclen, 8))
 			return -EINVAL;
 
 		fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_CPTR;
@@ -1132,20 +1301,50 @@ static inline int create_aead_ctx_hdr(struct aead_request *req, u32 enc,
 			memcpy(fctx->hmac.e.ipad, ctx->ipad, ds);
 		if (ctx->opad)
 			memcpy(fctx->hmac.e.opad, ctx->opad, ds);
+		fctx->enc.enc_ctrl.e.enc_cipher = ctx->cipher_type;
+		fctx->enc.enc_ctrl.e.mac_type = ctx->mac_type;
 		break;
 
 	case OTX2_CPT_AES_GCM:
-		if (crypto_ipsec_check_assoclen(req->assoclen))
+		if (ctx->is_rfc4106_gcm && crypto_ipsec_check_assoclen(req->assoclen))
 			return -EINVAL;
 
-		fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_DPTR;
 		/* Copy encryption key to context */
 		memcpy(fctx->enc.encr_key, ctx->key, ctx->enc_key_len);
-		/* Copy salt to context */
-		memcpy(fctx->enc.encr_iv, ctx->key + ctx->enc_key_len,
-		       AES_GCM_SALT_SIZE);
+		if (ctx->is_rfc4106_gcm) {
+			fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_DPTR;
+			/* Copy salt to context */
+			memcpy(fctx->enc.encr_iv, ctx->key + ctx->enc_key_len,
+			       AES_GCM_SALT_SIZE);
+			rctx->ctrl_word.e.iv_offset = req->assoclen - AES_GCM_IV_OFFSET;
+		} else {
+			fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_CPTR;
+			/* Copy IV to context */
+			memcpy(fctx->enc.encr_iv, req->iv, crypto_aead_ivsize(tfm));
+		}
+		if (ctx->is_rfc4106_gcm || req->cryptlen) {
+			fctx->enc.enc_ctrl.e.enc_cipher = ctx->cipher_type;
+			fctx->enc.enc_ctrl.e.mac_type = ctx->mac_type;
+		} else {
+			fctx->enc.enc_ctrl.e.enc_cipher = OTX2_CPT_CIPHER_NULL;
+			fctx->enc.enc_ctrl.e.mac_type = OTX2_CPT_GMAC;
+		}
+		break;
 
-		rctx->ctrl_word.e.iv_offset = req->assoclen - AES_GCM_IV_OFFSET;
+	case OTX2_CPT_AES_CCM:
+		rc = crypto_ccm_check_iv(req->iv);
+		if (rc)
+			return rc;
+
+		/* Copy encryption key to context */
+		memcpy(fctx->enc.encr_key, ctx->key, ctx->enc_key_len);
+		fctx->enc.enc_ctrl.e.iv_source = OTX2_CPT_FROM_CPTR;
+		/* Copy IV to context */
+		memcpy(fctx->enc.encr_iv, req->iv, crypto_aead_ivsize(tfm));
+		/* 16-byte IV */
+		minor_op = 1 << 5;
+		fctx->enc.enc_ctrl.e.enc_cipher = ctx->cipher_type;
+		fctx->enc.enc_ctrl.e.mac_type = ctx->mac_type;
 		break;
 
 	default:
@@ -1159,18 +1358,16 @@ static inline int create_aead_ctx_hdr(struct aead_request *req, u32 enc,
 	req_info->req.opcode.s.major = OTX2_CPT_MAJOR_OP_FC |
 				 DMA_MODE_FLAG(OTX2_CPT_DMA_MODE_SG);
 	if (enc) {
-		req_info->req.opcode.s.minor = 2;
+		req_info->req.opcode.s.minor = 2 | minor_op;
 		req_info->req.param1 = req->cryptlen;
 		req_info->req.param2 = req->cryptlen + req->assoclen;
 	} else {
-		req_info->req.opcode.s.minor = 3;
+		req_info->req.opcode.s.minor = 3 | minor_op;
 		req_info->req.param1 = req->cryptlen - mac_len;
 		req_info->req.param2 = req->cryptlen + req->assoclen - mac_len;
 	}
 
-	fctx->enc.enc_ctrl.e.enc_cipher = ctx->cipher_type;
 	fctx->enc.enc_ctrl.e.aes_key = ctx->key_type;
-	fctx->enc.enc_ctrl.e.mac_type = ctx->mac_type;
 	fctx->enc.enc_ctrl.e.mac_len = mac_len;
 	cpu_to_be64s(&fctx->enc.enc_ctrl.u);
 
@@ -1221,7 +1418,8 @@ static inline int create_aead_input_list(struct aead_request *req, u32 enc)
 	struct otx2_cpt_req_ctx *rctx = aead_request_ctx_dma(req);
 	struct otx2_cpt_req_info *req_info = &rctx->cpt_req;
 	u32 inputlen =  req->cryptlen + req->assoclen;
-	u32 status, argcnt = 0;
+	u32 argcnt = 0;
+	int status;
 
 	status = create_aead_ctx_hdr(req, enc, &argcnt);
 	if (status)
@@ -1809,6 +2007,25 @@ static struct aead_alg otx2_cpt_aeads[] = { {
 		.cra_alignmask = 0,
 		.cra_module = THIS_MODULE,
 	},
+	.init = otx2_cpt_aead_rfc4106_gcm_aes_init,
+	.exit = otx2_cpt_aead_exit,
+	.setkey = otx2_cpt_aead_rfc4106_gcm_aes_setkey,
+	.setauthsize = otx2_cpt_aead_gcm_set_authsize,
+	.encrypt = otx2_cpt_aead_encrypt,
+	.decrypt = otx2_cpt_aead_decrypt,
+	.ivsize = AES_RFC4106_GCM_IV_SIZE,
+	.maxauthsize = AES_GCM_ICV_SIZE,
+}, {
+	.base = {
+		.cra_name = "gcm(aes)",
+		.cra_driver_name = "cpt_gcm_aes",
+		.cra_blocksize = 1,
+		.cra_flags = CRYPTO_ALG_ASYNC | CRYPTO_ALG_NEED_FALLBACK,
+		.cra_ctxsize = sizeof(struct otx2_cpt_aead_ctx),
+		.cra_priority = 4001,
+		.cra_alignmask = 0,
+		.cra_module = THIS_MODULE,
+	},
 	.init = otx2_cpt_aead_gcm_aes_init,
 	.exit = otx2_cpt_aead_exit,
 	.setkey = otx2_cpt_aead_gcm_aes_setkey,
@@ -1817,6 +2034,65 @@ static struct aead_alg otx2_cpt_aeads[] = { {
 	.decrypt = otx2_cpt_aead_decrypt,
 	.ivsize = AES_GCM_IV_SIZE,
 	.maxauthsize = AES_GCM_ICV_SIZE,
+}, {
+	.base = {
+		.cra_name = "ccm(aes)",
+		.cra_driver_name = "cpt_ccm_aes",
+		.cra_blocksize = 1,
+		.cra_flags = CRYPTO_ALG_ASYNC | CRYPTO_ALG_NEED_FALLBACK,
+		.cra_ctxsize = sizeof(struct otx2_cpt_aead_ctx) + CRYPTO_DMA_PADDING,
+		.cra_priority = 4001,
+		.cra_alignmask = 0,
+		.cra_module = THIS_MODULE,
+	},
+	.init = otx2_cpt_aead_ccm_aes_init,
+	.exit = otx2_cpt_aead_exit,
+	.setkey = otx2_cpt_aead_gcm_aes_setkey,
+	.setauthsize = otx2_cpt_aead_ccm_set_authsize,
+	.encrypt = otx2_cpt_aead_encrypt,
+	.decrypt = otx2_cpt_aead_decrypt,
+	.ivsize = AES_BLOCK_SIZE,
+	.maxauthsize = AES_BLOCK_SIZE,
+}, {
+	.base = {
+		.cra_name = "rfc7539esp(chacha20,poly1305)",
+		.cra_driver_name = "cpt_rfc7539_esp_chacha20_poly1305",
+		.cra_blocksize = 1,
+		.cra_flags = CRYPTO_ALG_ASYNC | CRYPTO_ALG_NEED_FALLBACK,
+		.cra_ctxsize = sizeof(struct otx2_cpt_aead_ctx) +
+				CRYPTO_DMA_PADDING,
+		.cra_priority = 4001,
+		.cra_alignmask = 0,
+		.cra_module = THIS_MODULE,
+	},
+	.init = otx2_cpt_aead_rfc7539_chacha20_poly1305_esp_init,
+	.exit = otx2_cpt_aead_exit,
+	.setkey = otx2_cpt_aead_rfc7539_chacha20_poly1305_setkey,
+	.setauthsize = otx2_cpt_aead_rfc7539_chacha20_poly1305_set_authsize,
+	.encrypt = otx2_cpt_aead_encrypt,
+	.decrypt = otx2_cpt_aead_decrypt,
+	.ivsize = 8,
+	.maxauthsize = POLY1305_DIGEST_SIZE,
+}, {
+	.base = {
+		.cra_name = "rfc7539(chacha20,poly1305)",
+		.cra_driver_name = "cpt_rfc7539_chacha20_poly1305",
+		.cra_blocksize = 1,
+		.cra_flags = CRYPTO_ALG_ASYNC | CRYPTO_ALG_NEED_FALLBACK,
+		.cra_ctxsize = sizeof(struct otx2_cpt_aead_ctx) +
+				CRYPTO_DMA_PADDING,
+		.cra_priority = 4001,
+		.cra_alignmask = 0,
+		.cra_module = THIS_MODULE,
+	},
+	.init = otx2_cpt_aead_rfc7539_chacha20_poly1305_init,
+	.exit = otx2_cpt_aead_exit,
+	.setkey = otx2_cpt_aead_rfc7539_chacha20_poly1305_setkey,
+	.setauthsize = otx2_cpt_aead_rfc7539_chacha20_poly1305_set_authsize,
+	.encrypt = otx2_cpt_aead_encrypt,
+	.decrypt = otx2_cpt_aead_decrypt,
+	.ivsize = CHACHAPOLY_IV_SIZE,
+	.maxauthsize = POLY1305_DIGEST_SIZE,
 } };
 
 static inline int cpt_register_algs(void)
