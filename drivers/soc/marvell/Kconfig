@@ -166,4 +166,14 @@ config MARVELL_OCTEON_RVU_GEN_PF
 
 	 Say 'Yes' to this driver if you have such a RVU PF device.
 
+config MARVELL_PTM_EP
+	tristate "Marvell PCIe PTM EP"
+	default m
+	help
+	  Provides PTM requestor(EP) support. The driver provides interface for
+	  triggering and capturing time.
+
+	  To compile this as a module, choose M here. The module will be called
+	  mrvl-ptm-ep.
+
 endmenu
