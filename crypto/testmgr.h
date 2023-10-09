@@ -1831,6 +1831,314 @@ static const struct sig_testvec p1363_ecdsa_nist_p256_tv_template[] = {
 };
 
 /*
+ * Deterministic ECDSA (RFC 6979) test vectors. These exercise signature
+ * generation, so they are bound to drivers that implement deterministic
+ * ECDSA (e.g. the octeontx2 CPT driver) rather than the generic verify-only
+ * ECDSA driver. SHA-1 vectors are omitted: the kernel HMAC-DRBG has no
+ * SHA-1 core, so RFC6979 nonce generation with SHA-1 is not reproducible.
+ */
+static const struct sig_testvec ecdsa_nist_p192_rfc6979_tv_template[] = {
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6f\xab\x03\x49\x34\xe4\xc0\xfc\x9a\xe6\x7f\x5b\x56\x59\xa9\xd7"
+	"\xd1\xfe\xfd\x18\x7e\xe0\x9f\xd4",
+	.key_len = 24,
+	.m =
+	"\xaf\x2b\xdb\xe1\xaa\x9b\x6e\xc1\xe2\xad\xe1\xd6\x94\xf4\x1f\xc7"
+	"\x1a\x83\x1d\x02\x68\xe9\x89\x15\x62\x11\x3d\x8a\x62\xad\xd1\xbf",
+	.m_size = 32,
+	.c = (const unsigned char[]){
+	be64_to_cpua(38, 2e, 0f, 9b, fd, 5e, cb, 55),
+	be64_to_cpua(28, 20, e2, 0a, a6, b7, 5b, 56),
+	be64_to_cpua(4b, 0b, 8c, e9, 8a, 92, 86, 6a),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(4e, 06, de, 1f, 1e, 38, 1b, 85),
+	be64_to_cpua(cb, ad, c8, 40, 82, 9d, 8c, 38),
+	be64_to_cpua(cc, db, 00, 69, 26, ea, 95, 65),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6f\xab\x03\x49\x34\xe4\xc0\xfc\x9a\xe6\x7f\x5b\x56\x59\xa9\xd7"
+	"\xd1\xfe\xfd\x18\x7e\xe0\x9f\xd4",
+	.key_len = 24,
+	.m =
+	"\x9a\x90\x83\x50\x5b\xc9\x22\x76\xae\xc4\xbe\x31\x26\x96\xef\x7b"
+	"\xf3\xbf\x60\x3f\x4b\xbd\x38\x11\x96\xa0\x29\xf3\x40\x58\x53\x12"
+	"\x31\x3b\xca\x4a\x9b\x5b\x89\x0e\xfe\xe4\x2c\x77\xb1\xee\x25\xfe",
+	.m_size = 48,
+	.c = (const unsigned char[]){
+	be64_to_cpua(f7, a2, 04, 26, dc, c2, 87, d5),
+	be64_to_cpua(fb, b1, e9, 16, 7f, 13, 61, 45),
+	be64_to_cpua(da, 63, bf, 0b, 9a, bc, f9, 48),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(57, 8f, 8a, e9, 5e, 31, ec, 5e),
+	be64_to_cpua(20, 03, a5, 7e, 1c, 4c, 77, f0),
+	be64_to_cpua(c3, aa, 2c, 96, 09, 72, bd, 7a),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6f\xab\x03\x49\x34\xe4\xc0\xfc\x9a\xe6\x7f\x5b\x56\x59\xa9\xd7"
+	"\xd1\xfe\xfd\x18\x7e\xe0\x9f\xd4",
+	.key_len = 24,
+	.m =
+	"\x39\xa5\xe0\x4a\xaf\xf7\x45\x5d\x98\x50\xc6\x05\x36\x4f\x51\x4c"
+	"\x11\x32\x4c\xe6\x40\x16\x96\x0d\x23\xd5\xdc\x57\xd3\xff\xd8\xf4"
+	"\x9a\x73\x94\x68\xab\x80\x49\xbf\x18\xee\xf8\x20\xcd\xb1\xad\x6c"
+	"\x90\x15\xf8\x38\x55\x6b\xc7\xfa\xd4\x13\x8b\x23\xfd\xf9\x86\xc7",
+	.m_size = 64,
+	.c = (const unsigned char[]){
+	be64_to_cpua(e2, ea, 69, 22, da, c2, e4, b8),
+	be64_to_cpua(83, 43, b3, 1c, 00, 85, 02, 05),
+	be64_to_cpua(4d, 60, c5, ab, 19, 96, bd, 84),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(1c, bb, 40, 50, 90, 8d, 8f, 67),
+	be64_to_cpua(bf, 4b, 34, e7, 96, e3, 2a, 81),
+	be64_to_cpua(3f, 6e, 83, 74, 48, f0, 27, a1),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+};
+
+static const struct sig_testvec ecdsa_nist_p256_rfc6979_tv_template[] = {
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93"
+	"\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2b\x12\x0f\x67\x21",
+	.key_len = 32,
+	.m =
+	"\xaf\x2b\xdb\xe1\xaa\x9b\x6e\xc1\xe2\xad\xe1\xd6\x94\xf4\x1f\xc7"
+	"\x1a\x83\x1d\x02\x68\xe9\x89\x15\x62\x11\x3d\x8a\x62\xad\xd1\xbf",
+	.m_size = 32,
+	.c = (const unsigned char[]){
+	be64_to_cpua(c3, 4d, 0e, a8, 4e, af, 37, 16),
+	be64_to_cpua(9d, 2c, 87, 7b, 56, aa, f9, 91),
+	be64_to_cpua(11, 40, dd, 9c, d4, 5e, 81, d6),
+	be64_to_cpua(ef, d4, 8b, 2a, ac, b6, a8, fd),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(4d, c4, ab, 2f, 84, 3a, cd, a8),
+	be64_to_cpua(f3, e9, 00, db, b9, af, f4, 06),
+	be64_to_cpua(d4, 36, c7, a1, b6, e2, 9f, 65),
+	be64_to_cpua(f7, cb, 1c, 94, 2d, 65, 7c, 41),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93"
+	"\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2b\x12\x0f\x67\x21",
+	.key_len = 32,
+	.m =
+	"\x9a\x90\x83\x50\x5b\xc9\x22\x76\xae\xc4\xbe\x31\x26\x96\xef\x7b"
+	"\xf3\xbf\x60\x3f\x4b\xbd\x38\x11\x96\xa0\x29\xf3\x40\x58\x53\x12"
+	"\x31\x3b\xca\x4a\x9b\x5b\x89\x0e\xfe\xe4\x2c\x77\xb1\xee\x25\xfe",
+	.m_size = 48,
+	.c = (const unsigned char[]){
+	be64_to_cpua(29, ed, dd, c8, 00, ef, 77, 19),
+	be64_to_cpua(7c, bf, 97, 3d, c0, cf, c8, f1),
+	be64_to_cpua(23, 09, fb, 1d, 89, e2, 13, 05),
+	be64_to_cpua(0e, af, ea, 03, 9b, 20, e9, b4),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(26, 1f, 13, ab, de, 94, 09, 54),
+	be64_to_cpua(4d, dd, 71, 49, a7, 4b, 95, b9),
+	be64_to_cpua(45, 51, 93, e3, 4e, 7b, 0d, 28),
+	be64_to_cpua(48, 61, f0, 49, 1e, 69, 98, b9),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\xc9\xaf\xa9\xd8\x45\xba\x75\x16\x6b\x5c\x21\x57\x67\xb1\xd6\x93"
+	"\x4e\x50\xc3\xdb\x36\xe8\x9b\x12\x7b\x8a\x62\x2b\x12\x0f\x67\x21",
+	.key_len = 32,
+	.m =
+	"\x39\xa5\xe0\x4a\xaf\xf7\x45\x5d\x98\x50\xc6\x05\x36\x4f\x51\x4c"
+	"\x11\x32\x4c\xe6\x40\x16\x96\x0d\x23\xd5\xdc\x57\xd3\xff\xd8\xf4"
+	"\x9a\x73\x94\x68\xab\x80\x49\xbf\x18\xee\xf8\x20\xcd\xb1\xad\x6c"
+	"\x90\x15\xf8\x38\x55\x6b\xc7\xfa\xd4\x13\x8b\x23\xfd\xf9\x86\xc7",
+	.m_size = 64,
+	.c = (const unsigned char[]){
+	be64_to_cpua(8d, 10, 97, 67, 8e, b9, 7f, 00),
+	be64_to_cpua(3f, a1, 09, ec, 45, 68, fd, 3f),
+	be64_to_cpua(25, 48, 88, 27, e0, 49, 5b, 0e),
+	be64_to_cpua(84, 96, a6, 0b, 5e, 9b, 47, c8),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(65, 54, f6, 1f, ae, 33, 02, fe),
+	be64_to_cpua(49, c0, 28, 11, 4f, 24, 60, f9),
+	be64_to_cpua(f9, cb, 9e, da, b7, 40, ea, 60),
+	be64_to_cpua(23, 62, ab, 1a, db, e2, b8, ad),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+};
+
+static const struct sig_testvec ecdsa_nist_p384_rfc6979_tv_template[] = {
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6b\x9d\x3d\xad\x2e\x1b\x8c\x1c\x05\xb1\x98\x75\xb6\x65\x9f\x4d"
+	"\xe2\x3c\x3b\x66\x7b\xf2\x97\xba\x9a\xa4\x77\x40\x78\x71\x37\xd8"
+	"\x96\xd5\x72\x4e\x4c\x70\xa8\x25\xf8\x72\xc9\xea\x60\xd2\xed\xf5",
+	.key_len = 48,
+	.m =
+	"\xaf\x2b\xdb\xe1\xaa\x9b\x6e\xc1\xe2\xad\xe1\xd6\x94\xf4\x1f\xc7"
+	"\x1a\x83\x1d\x02\x68\xe9\x89\x15\x62\x11\x3d\x8a\x62\xad\xd1\xbf",
+	.m_size = 32,
+	.c = (const unsigned char[]){
+	be64_to_cpua(2f, a2, b3, c3, 6d, 8f, b2, cd),
+	be64_to_cpua(bd, e1, e8, 88, e6, 33, 55, d9),
+	be64_to_cpua(35, 4b, 63, a2, 1d, 3d, aa, 33),
+	be64_to_cpua(0c, 57, 0c, 6f, 98, d4, ea, 8e),
+	be64_to_cpua(39, 2d, 03, c5, f9, 9a, f8, b3),
+	be64_to_cpua(21, b1, 3d, 1e, 01, 3c, 7f, a1),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(c0, cb, 86, 68, a4, fa, 0a, b0),
+	be64_to_cpua(ef, dc, 63, ec, cd, 1a, c4, 2e),
+	be64_to_cpua(5d, b2, 26, 6f, a7, d1, fe, eb),
+	be64_to_cpua(32, 06, 8a, 10, ca, 67, e3, d4),
+	be64_to_cpua(f4, bd, 77, cb, 38, 91, 67, 46),
+	be64_to_cpua(f3, aa, 44, 3f, b1, 07, 74, 5b),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6b\x9d\x3d\xad\x2e\x1b\x8c\x1c\x05\xb1\x98\x75\xb6\x65\x9f\x4d"
+	"\xe2\x3c\x3b\x66\x7b\xf2\x97\xba\x9a\xa4\x77\x40\x78\x71\x37\xd8"
+	"\x96\xd5\x72\x4e\x4c\x70\xa8\x25\xf8\x72\xc9\xea\x60\xd2\xed\xf5",
+	.key_len = 48,
+	.m =
+	"\x9a\x90\x83\x50\x5b\xc9\x22\x76\xae\xc4\xbe\x31\x26\x96\xef\x7b"
+	"\xf3\xbf\x60\x3f\x4b\xbd\x38\x11\x96\xa0\x29\xf3\x40\x58\x53\x12"
+	"\x31\x3b\xca\x4a\x9b\x5b\x89\x0e\xfe\xe4\x2c\x77\xb1\xee\x25\xfe",
+	.m_size = 48,
+	.c = (const unsigned char[]){
+	be64_to_cpua(6e, 36, dd, 1e, 80, fa, be, 46),
+	be64_to_cpua(81, a6, 48, 15, 2e, 44, ac, f9),
+	be64_to_cpua(3d, 64, c4, ea, 95, ad, 13, 3c),
+	be64_to_cpua(3f, 88, 14, 06, 66, ce, 9f, a7),
+	be64_to_cpua(d4, 73, 6e, 56, c6, 91, 91, 6b),
+	be64_to_cpua(94, ed, bb, 92, a5, ec, b8, aa),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(7b, 82, c7, 1a, 38, 62, 8a, c8),
+	be64_to_cpua(a3, 29, c1, 45, 78, 6e, 67, 9e),
+	be64_to_cpua(20, 3b, 63, 51, d0, a3, a9, 4f),
+	be64_to_cpua(13, 0e, 74, 0a, 19, 62, 45, 26),
+	be64_to_cpua(a1, fe, 40, db, 26, 03, 13, 8f),
+	be64_to_cpua(99, ef, 4a, eb, 15, f1, 78, ce),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+	{
+	.key = /* d (raw big-endian scalar) */
+	"\x6b\x9d\x3d\xad\x2e\x1b\x8c\x1c\x05\xb1\x98\x75\xb6\x65\x9f\x4d"
+	"\xe2\x3c\x3b\x66\x7b\xf2\x97\xba\x9a\xa4\x77\x40\x78\x71\x37\xd8"
+	"\x96\xd5\x72\x4e\x4c\x70\xa8\x25\xf8\x72\xc9\xea\x60\xd2\xed\xf5",
+	.key_len = 48,
+	.m =
+	"\x39\xa5\xe0\x4a\xaf\xf7\x45\x5d\x98\x50\xc6\x05\x36\x4f\x51\x4c"
+	"\x11\x32\x4c\xe6\x40\x16\x96\x0d\x23\xd5\xdc\x57\xd3\xff\xd8\xf4"
+	"\x9a\x73\x94\x68\xab\x80\x49\xbf\x18\xee\xf8\x20\xcd\xb1\xad\x6c"
+	"\x90\x15\xf8\x38\x55\x6b\xc7\xfa\xd4\x13\x8b\x23\xfd\xf9\x86\xc7",
+	.m_size = 64,
+	.c = (const unsigned char[]){
+	be64_to_cpua(7c, 99, cd, 78, 82, 43, 37, 09),
+	be64_to_cpua(fe, 30, f3, 5c, c9, 00, 05, 6d),
+	be64_to_cpua(c0, 04, 68, 61, da, 4a, 79, 9c),
+	be64_to_cpua(0f, 96, 50, 7f, 9c, b3, e0, 47),
+	be64_to_cpua(69, ae, 7f, 6c, 29, 15, c6, d6),
+	be64_to_cpua(ed, 09, 59, d5, 88, 0a, b2, d8),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(eb, 01, a4, 5c, 26, 67, fd, d5),
+	be64_to_cpua(dc, 7c, c3, ef, 34, 46, de, fc),
+	be64_to_cpua(53, 29, f0, 3c, 06, 8e, 51, 12),
+	be64_to_cpua(8f, 42, 32, 3c, e8, ac, a9, 13),
+	be64_to_cpua(40, 58, ce, 1e, 22, db, c2, 19),
+	be64_to_cpua(51, 2c, 8c, ce, ee, 38, 90, a8),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00),
+	be64_to_cpua(00, 00, 00, 00, 00, 00, 00, 00) },
+	.c_size = ECC_MAX_BYTES * 2,
+	.public_key_vec = false,
+	},
+};
+
+
+/*
  * EC-RDSA test vectors are generated by gost-engine.
  */
 static const struct sig_testvec ecrdsa_tv_template[] = {
