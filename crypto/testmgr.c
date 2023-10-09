@@ -4519,6 +4519,29 @@ static const struct alg_test_desc alg_test_descs[] = {
 			.hash = __VECS(sm4_cmac128_tv_template)
 		}
 	}, {
+		/*
+		 * Deterministic ECDSA (RFC 6979) signature-generation tests,
+		 * bound to the octeontx2 CPT driver names since it implements
+		 * deterministic ECDSA (the generic driver is verify-only).
+		 */
+		.alg = "cpt-ecdsa-nist-p192",
+		.test = alg_test_sig,
+		.suite = {
+			.sig = __VECS(ecdsa_nist_p192_rfc6979_tv_template)
+		}
+	}, {
+		.alg = "cpt-ecdsa-nist-p256",
+		.test = alg_test_sig,
+		.suite = {
+			.sig = __VECS(ecdsa_nist_p256_rfc6979_tv_template)
+		}
+	}, {
+		.alg = "cpt-ecdsa-nist-p384",
+		.test = alg_test_sig,
+		.suite = {
+			.sig = __VECS(ecdsa_nist_p384_rfc6979_tv_template)
+		}
+	}, {
 		.alg = "crc32",
 		.generic_driver = "crc32-lib",
 		.test = alg_test_hash,

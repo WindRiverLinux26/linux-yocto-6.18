@@ -3,8 +3,8 @@
  *       Based on NIST Recommended DRBG from NIST SP800-90A with the following
  *       properties:
  *		* CTR DRBG with DF with AES-128, AES-192, AES-256 cores
- *		* Hash DRBG with DF with SHA-1, SHA-256, SHA-384, SHA-512 cores
- *		* HMAC DRBG with DF with SHA-1, SHA-256, SHA-384, SHA-512 cores
+ *		* Hash DRBG with DF with SHA-256, SHA-384, SHA-512 cores
+ *		* HMAC DRBG with DF with SHA-256, SHA-384, SHA-512 cores
  *		* with and without prediction resistance
  *
  * Copyright Stephan Mueller <smueller@chronox.de>, 2014
