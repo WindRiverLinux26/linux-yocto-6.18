@@ -8,3 +8,4 @@ obj-$(CONFIG_MARVELL_SFP_INFO)		+= sfp-info.o
 obj-$(CONFIG_MARVELL_PORTM_BOOT_CFG)	+= portm-boot-cfg.o
 obj-$(CONFIG_MARVELL_RETIMER_MGMT)	+= retimer-mgmt.o
 obj-$(CONFIG_MARVELL_RPRAM)		+= rpram.o
+obj-$(CONFIG_MARVELL_LED_BLINK_RATE)	+= led-blink-rate.o
