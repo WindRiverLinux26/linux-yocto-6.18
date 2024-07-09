@@ -627,7 +627,7 @@ static int get_max_column_width(struct rvu *rvu)
 		return -ENOMEM;
 
 	for (pf = 0; pf < rvu->hw->total_pfs; pf++) {
-		for (vf = 0; vf <= rvu->hw->total_vfs; vf++) {
+		for (vf = 0; vf <= rvu->hw->max_vfs_per_pf; vf++) {
 			pcifunc = rvu_make_pcifunc(rvu->pdev, pf, vf);
 			if (!pcifunc)
 				continue;
@@ -673,7 +673,7 @@ static int rvu_dbg_rsrc_attach_status(struct seq_file *filp, void *unused)
 
 	seq_putc(filp, '\n');
 	for (pf = 0; pf < rvu->hw->total_pfs; pf++) {
-		for (vf = 0; vf <= rvu->hw->total_vfs; vf++) {
+		for (vf = 0; vf <= rvu->hw->max_vfs_per_pf; vf++) {
 			pcifunc = rvu_make_pcifunc(rvu->pdev, pf, vf);
 			if (!pcifunc)
 				continue;
