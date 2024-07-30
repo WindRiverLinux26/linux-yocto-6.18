@@ -163,7 +163,8 @@ static inline int cpt_asym_enqueue(struct crypto_async_request *areq,
 	if (ret)
 		return ret;
 
-	req_info->ctrl.s.grp = CPT_EGRP_AE;
+	req_info->ctrl.s.grp = otx2_cpt_get_eng_grp_num(pdev,
+							OTX2_CPT_AE_TYPES);
 	req_info->areq = areq;
 	/*
 	 * We perform an asynchronous send and once
