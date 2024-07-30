@@ -4,7 +4,6 @@
 #include "cpt_asym.h"
 
 #define CPT_CRT_PRMS  5
-#define CPT_EGRP_AE   2
 #define CPT_UC_RSA_PKCS_BT1 0
 #define CPT_UC_RSA_PKCS_BT2 1
 
