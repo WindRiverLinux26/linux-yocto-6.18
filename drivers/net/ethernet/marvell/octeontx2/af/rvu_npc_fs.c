@@ -2292,6 +2292,9 @@ int rvu_mbox_handler_npc_mcam_get_hit_status(struct rvu *rvu,
 	int blkaddr;
 	bool clear;
 
+	if (is_cn20k(rvu->pdev))
+		return NPC_MCAM_INVALID_REQ;
+
 	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NPC, 0);
 	if (blkaddr < 0)
 		return NPC_MCAM_INVALID_REQ;
