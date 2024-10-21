@@ -149,6 +149,7 @@ struct rvu_block {
 	u64  lfcfg_reg;
 	u64  msixcfg_reg;
 	u64  lfreset_reg;
+	u64  blk_reset_reg;
 	unsigned char name[NAME_SIZE];
 	struct rvu *rvu;
 	u64 cpt_flt_eng_map[3];
@@ -326,6 +327,8 @@ struct rvu_pfvf {
 	u16		cpt1_lfs;
 	u16		ree0_lfs;
 	u16		ree1_lfs;
+	u16		dpilfs;
+	u16		dpi1_lfs;
 	u8		cgx_lmac;
 	u8		sso_uniq_ident;
 
@@ -568,6 +571,8 @@ struct rvu_hwinfo {
 	struct sso_rsrc  sso;
 	struct tim_rsrc  tim;
 	struct ree_rsrc *ree;
+	struct dpi_rsrc *dpi;
+	struct dpi_rsrc *dpi1;
 	struct sdp_rsrc sdp;
 };
 
@@ -766,6 +771,8 @@ struct rvu {
 	spinlock_t		mcs_intrq_lock;
 	/* CPT interrupt lock */
 	spinlock_t		cpt_intr_lock;
+	/* DPI lock */
+	struct mutex		dpi_rsrc_lock;
 
 	/* NPA */
 	struct rsrc_bmap	npa_dpc;
@@ -1417,4 +1424,16 @@ int rvu_rep_install_mcam_rules(struct rvu *rvu);
 void rvu_rep_update_rules(struct rvu *rvu, u16 pcifunc, bool ena);
 int rvu_rep_notify_pfvf_state(struct rvu *rvu, u16 pcifunc, bool enable);
 int npc_mcam_verify_entry(struct npc_mcam *mcam, u16 pcifunc, int entry);
+
+void rvu_reset_blk_lfcfg(struct rvu *rvu, struct rvu_block *block);
+void rvu_scan_block(struct rvu *rvu, struct rvu_block *block);
+void rvu_detach_block(struct rvu *rvu, int pcifunc, int blktype);
+void rvu_update_rsrc_map(struct rvu *rvu, struct rvu_pfvf *pfvf,
+			 struct rvu_block *block, u16 pcifunc, u16 lf,
+			 bool attach);
+void rvu_set_msix_offset(struct rvu *rvu, struct rvu_pfvf *pfvf,
+			 struct rvu_block *block, int lf);
+u16 rvu_get_msix_offset(struct rvu *rvu, struct rvu_pfvf *pfvf, int blkaddr,
+			int lf);
+void __rvu_flr_handler(struct rvu *rvu, u16 pcifunc);
 #endif /* RVU_H */
