@@ -97,6 +97,9 @@ static int rvu_eb_device_attach(struct rvu_eb_device *eblock,
 
 	eblock->priv_data = data;
 
+	if (driver->ops->reset)
+		driver->ops->reset(eblock->hw_block,
+				   eblock->priv_data);
 	/* Run all the init ops required to get the device active */
 	err = driver->ops->setup(eblock->hw_block, eblock->priv_data);
 	if (err)
@@ -163,6 +166,8 @@ static inline bool is_eblock(int blkaddr)
 	/* List of extension blocks supported */
 	case BLKADDR_REE0:
 	case BLKADDR_REE1:
+	case BLKADDR_DPI0:
+	case BLKADDR_DPI1:
 	case BLKADDR_SDP:
 		return true;
 	default:
@@ -394,6 +399,7 @@ void rvu_eblock_module_init(void)
 	 * module goes here.
 	 */
 	ree_eb_module_init();
+	dpi_eb_module_init();
 	sdp_eb_module_init();
 }
 
@@ -404,5 +410,6 @@ void rvu_eblock_module_exit(void)
 	 * module goes here.
 	 */
 	ree_eb_module_exit();
+	dpi_eb_module_exit();
 	sdp_eb_module_exit();
 }
