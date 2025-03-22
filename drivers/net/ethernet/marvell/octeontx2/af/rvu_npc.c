@@ -2510,9 +2510,14 @@ int rvu_npc_init(struct rvu *rvu)
 
 	/* First disable all MCAM entries, to stop traffic towards NIXLFs */
 	for (bank = 0; bank < mcam->banks; bank++) {
-		for (entry = 0; entry < mcam->banksize; entry++)
-			rvu_write64(rvu, blkaddr,
-				    NPC_AF_MCAMEX_BANKX_CFG(entry, bank), 0);
+		for (entry = 0; entry < mcam->banksize; entry++) {
+			if (is_cn20k(rvu->pdev))
+				rvu_write64(rvu, blkaddr,
+					    NPC_AF_CN20K_MCAMEX_BANKX_CFG_EXT(entry, bank), 0);
+			else
+				rvu_write64(rvu, blkaddr,
+					    NPC_AF_MCAMEX_BANKX_CFG(entry, bank), 0);
+		}
 	}
 
 	err = rvu_alloc_bitmap(&pkind->rsrc);
