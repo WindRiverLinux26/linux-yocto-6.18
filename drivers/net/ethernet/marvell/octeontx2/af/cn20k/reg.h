@@ -83,8 +83,8 @@
 #define NIX_GINT_INT                           (0x200)
 #define NIX_GINT_INT_W1S                       (0x208)
 
-#define ALTAF_FLR                              BIT_ULL(0)
-#define ALTAF_RDY                              BIT_ULL(1)
+#define ALTAF_FLR				BIT_ULL(0)
+#define ALTAF_RDY				BIT_ULL(1)
 
 /* NPC registers */
 #define NPC_AF_INTFX_EXTRACTORX_CFG(a, b) \
