@@ -33,4 +33,6 @@ void print_npa_cn20k_halo_ctx(struct seq_file *m,
 
 void rvu_cn20ka_handle_port_mapped_stats(struct rvu *rvu, struct mcs *mcs, int dir);
 
+void rvu_dbg_sdp_init(struct rvu *rvu);
+
 #endif
