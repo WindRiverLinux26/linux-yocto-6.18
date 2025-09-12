@@ -9,3 +9,4 @@ obj-$(CONFIG_OCTEONTX2_PCI_CONSOLE) += octeontx2-pcicons/
 obj-$(CONFIG_MARVELL_CN10K_DEV_SEC) += cn10k-dev-sec/
 obj-$(CONFIG_MVMDIO_UIO) += mvmdio_uio.o
 obj-y		+= octeontx2-ghes/
+obj-$(CONFIG_MARVELL_OCTEON_RVU_GEN_PF) += rvu_gen_pf/
