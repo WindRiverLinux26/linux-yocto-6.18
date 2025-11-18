@@ -1230,13 +1230,20 @@ int rvu_mbox_handler_cgx_set_link_mode(struct rvu *rvu,
 
 	rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx_idx, &lmac);
 	cgxd = rvu_cgx_pdata(cgx_idx, rvu);
+
 	if (rvu->hw->lmac_per_cgx == CGX_LMACS_USX)
 		linkmodes = &rvu->fwdata->cgx_fw_data_usx[cgx_idx][lmac];
 	else
 		linkmodes = &rvu->fwdata->cgx_fw_data[cgx_idx][lmac];
 
+
+	rvu_nix_tl1_xoff_wait_for_link_credits(rvu, req->hdr.pcifunc);
+
 	rsp->status = cgx_set_link_mode(cgxd, req->args, linkmodes,
 					cgx_idx, lmac);
+
+	rvu_nix_tl1_xoff_clear(rvu, req->hdr.pcifunc);
+
 	return 0;
 }
 
@@ -1255,11 +1262,16 @@ int rvu_mbox_handler_cgx_set_link_state(struct rvu *rvu,
 
 	rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx_id, &lmac_id);
 
+	if (!req->enable)
+		rvu_nix_tl1_xoff_wait_for_link_credits(rvu, req->hdr.pcifunc);
+
 	err = cgx_set_link_state(rvu_cgx_pdata(cgx_id, rvu), lmac_id,
 				 !!req->enable);
 	if (err)
 		dev_warn(rvu->dev, "Cannot set link state to %s, err %d\n",
 			 (req->enable) ? "enable" : "disable", err);
+
+	rvu_nix_tl1_xoff_clear(rvu, req->hdr.pcifunc);
 
 	return err;
 }
