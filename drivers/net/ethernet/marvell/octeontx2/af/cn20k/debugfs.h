@@ -15,6 +15,7 @@
 
 #include "struct.h"
 #include "../mbox.h"
+#include "../mcs.h"
 
 int npc_cn20k_debugfs_init(struct rvu *rvu);
 void npc_cn20k_debugfs_deinit(struct rvu *rvu);
@@ -27,5 +28,7 @@ void print_npa_cn20k_aura_ctx(struct seq_file *m,
 			      struct npa_cn20k_aq_enq_rsp *rsp);
 void print_npa_cn20k_pool_ctx(struct seq_file *m,
 			      struct npa_cn20k_aq_enq_rsp *rsp);
+
+void rvu_cn20ka_handle_port_mapped_stats(struct rvu *rvu, struct mcs *mcs, int dir);
 
 #endif
