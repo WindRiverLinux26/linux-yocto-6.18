@@ -49,6 +49,9 @@ static struct _req_type __maybe_unused					\
 MBOX_EBLOCK_UP_SDP_MESSAGES
 #undef M
 
+//todo adjust according to 020
+#define RVU_PFVF_PF_SHIFT	10
+#define RVU_PFVF_PF_MASK	0x3F
 /* Given a host pcifunc returns host VF number + 1 */
 static u16 get_sdp_evf(u16 epcifunc)
 {
