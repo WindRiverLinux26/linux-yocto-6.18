@@ -1271,6 +1271,7 @@ void otx2_dma_unmap_skb_frags(struct otx2_nic *pfvf, struct sg_list *sg);
 int otx2_read_free_sqe(struct otx2_nic *pfvf, u16 qidx);
 void otx2_queue_vf_work(struct mbox *mw, struct workqueue_struct *mbox_wq,
 			int first, int mdevs, u64 intr);
+
 int otx2_del_mcam_flow_entry(struct otx2_nic *nic, u16 entry,
 			     u16 *cntr_val);
 int otx2_add_mcam_flow_entry(struct otx2_nic *nic,
@@ -1281,4 +1282,5 @@ int otx2_tc_add_to_flow_list(struct otx2_flow_config *flow_cfg,
 struct otx2_tc_flow *
 otx2_tc_get_entry_by_index(struct otx2_flow_config *flow_cfg,
 			   int index);
+
 #endif /* OTX2_COMMON_H */
