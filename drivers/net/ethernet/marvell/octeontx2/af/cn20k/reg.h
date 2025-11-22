@@ -162,4 +162,7 @@
 #define NPA_DPC_MAX			32
 #define NPA_DPC_LFS_PER_REG		64
 
+/* SDP Registers */
+#define SDP_AF_BLK_RST				0xc000030
+
 #endif /* RVU_MBOX_REG_H */
