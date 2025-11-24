@@ -11,4 +11,5 @@ obj-$(CONFIG_MVMDIO_UIO) += mvmdio_uio.o
 obj-y		+= octeontx2-ghes/
 obj-$(CONFIG_MARVELL_OCTEON_RVU_GEN_PF) += rvu_gen_pf/
 obj-$(CONFIG_MARVELL_CN10K_EINJ) += cn10k-einj.o
+obj-$(CONFIG_MARVELL_CN10K_SERDES_DIAGNOSTICS) += cn10k_serdes_diag.o
 obj-y		+= ptm-ep/
