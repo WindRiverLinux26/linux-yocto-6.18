@@ -7,3 +7,4 @@ obj-$(CONFIG_MRVL_SWUP) += mrvl-swup/
 obj-$(CONFIG_MARVELL_FWLOG) += fwlog.o
 obj-$(CONFIG_OCTEONTX2_PCI_CONSOLE) += octeontx2-pcicons/
 obj-$(CONFIG_MARVELL_CN10K_DEV_SEC) += cn10k-dev-sec/
+obj-$(CONFIG_MVMDIO_UIO) += mvmdio_uio.o
