@@ -1367,6 +1367,7 @@ static void npc_enadis_default_entries(struct rvu *rvu, u16 pcifunc,
 	struct rvu_pfvf *pfvf = rvu_get_pfvf(rvu, pcifunc);
 	struct npc_mcam *mcam = &rvu->hw->mcam;
 	int index, blkaddr;
+	u8 type;
 
 	/* only CGX or LBK interfaces have default entries */
 	if (is_cn20k(rvu->pdev) && !npc_is_cgx_or_lbk(rvu, pcifunc))
@@ -1380,7 +1381,7 @@ static void npc_enadis_default_entries(struct rvu *rvu, u16 pcifunc,
 	if (npc_is_feature_supported(rvu, BIT_ULL(NPC_DMAC),
 				     pfvf->nix_rx_intf) &&
 	    (!is_rep_dev(rvu, pcifunc))) {
-		u8 type = NIXLF_UCAST_ENTRY;
+		type = NIXLF_UCAST_ENTRY;
 
 		if (is_cn20k(rvu->pdev) && is_lbk_vf(rvu, pcifunc))
 			type = NIXLF_PROMISC_ENTRY;
@@ -1398,6 +1399,7 @@ static void npc_enadis_default_entries(struct rvu *rvu, u16 pcifunc,
 	if ((pcifunc & RVU_PFVF_FUNC_MASK) && !rvu->hw->cap.nix_rx_multicast)
 		return;
 
+	type = NIXLF_BCAST_ENTRY;
 	if (is_cn20k(rvu->pdev) && is_lbk_vf(rvu, pcifunc))
 		type = NIXLF_PROMISC_ENTRY;
 
