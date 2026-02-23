@@ -11,13 +11,14 @@
 #include <asm/cpu.h>
 #include <asm/cputype.h>
 #include <asm/cpufeature.h>
+#include <asm/cpu_errata.h>
 #include <asm/fpsimd.h>
 #include <asm/kvm_asm.h>
 #include <asm/kvm_host.h>
 #include <asm/smp_plat.h>
 
-static u64 target_impl_cpu_num;
-static struct target_impl_cpu *target_impl_cpus;
+u64 target_impl_cpu_num;
+struct target_impl_cpu *target_impl_cpus;
 
 bool cpu_errata_set_target_impl(u64 num, void *impl_cpus)
 {
@@ -29,26 +30,6 @@ bool cpu_errata_set_target_impl(u64 num, void *impl_cpus)
 	return true;
 }
 
-static inline bool __is_midr_in_range(u32 midr, struct midr_range const *range)
-{
-	return midr_is_cpu_model_range(midr, range->model,
-				       range->rv_min, range->rv_max);
-}
-
-static inline bool is_midr_in_range(struct midr_range const *range)
-{
-	int i;
-
-	if (!target_impl_cpu_num)
-		return __is_midr_in_range(read_cpuid_id(), range);
-
-	for (i = 0; i < target_impl_cpu_num; i++) {
-		if (__is_midr_in_range(target_impl_cpus[i].midr, range))
-			return true;
-	}
-	return false;
-}
-
 bool is_midr_in_range_list(struct midr_range const *ranges)
 {
 	while (ranges->model)
@@ -58,29 +39,12 @@ bool is_midr_in_range_list(struct midr_range const *ranges)
 }
 EXPORT_SYMBOL_GPL(is_midr_in_range_list);
 
-struct arm64_erratum {
-	u64			erratum_num;
-	struct midr_range	range;
-};
-
-static const struct arm64_erratum *is_midr_in_erratum_list(const struct arm64_erratum *erratum_list)
-{
-	const struct arm64_erratum *erratum = erratum_list;
-
-	while (erratum->range.model) {
-		if (is_midr_in_range(&erratum->range))
-			return erratum;
-		erratum++;
-	}
-	return NULL;
-}
-
 static bool __maybe_unused
 __is_affected_midr_range(const struct arm64_cpu_capabilities *entry,
 			 u32 midr, u32 revidr)
 {
 	const struct arm64_midr_revidr *fix;
-	if (!__is_midr_in_range(midr, &entry->midr_range))
+	if (!___is_midr_in_range(midr, &entry->midr_range))
 		return false;
 
 	midr &= MIDR_REVISION_MASK | MIDR_VARIANT_MASK;
@@ -415,7 +379,7 @@ static void cpu_enable_impdef_pmuv3_traps(const struct arm64_cpu_capabilities *_
 	sysreg_clear_set_s(SYS_HACR_EL2, 0, BIT(56));
 }
 
-static const struct arm64_erratum erratum_bad_tc_tlb_cpus[] = {
+const struct arm64_erratum erratum_bad_tc_tlb_cpus[] = {
 	{4299122, MIDR_ALL_VERSIONS(MIDR_CORTEX_A77)},
 	{4299126, MIDR_ALL_VERSIONS(MIDR_CORTEX_A78)},
 	/* Yes, A78C has two erratum numbers */
