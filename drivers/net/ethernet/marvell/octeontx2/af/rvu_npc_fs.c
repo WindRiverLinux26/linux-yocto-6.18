@@ -1726,6 +1726,8 @@ int rvu_mbox_handler_npc_install_flow(struct rvu *rvu,
 	u8 kw_type;
 	u16 target;
 
+	req->entry = npc_cn20k_vidx2idx(req->entry);
+
 	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NPC, 0);
 	if (blkaddr < 0) {
 		dev_err(rvu->dev, "%s: NPC block not implemented\n", __func__);
