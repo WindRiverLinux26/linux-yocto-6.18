@@ -1251,12 +1251,8 @@ void rvu_npc_update_flowkey_alg_idx(struct rvu *rvu, u16 pcifunc, int nixlf,
 		index = mcam_index;
 	}
 
-	if (index < 0 || index >= mcam->total_entries) {
-		dev_err(rvu->dev,
-			"%s: Invalid mcam index, pcifunc=%#x\n",
-			__func__, pcifunc);
+	if (index < 0 || index >= mcam->total_entries)
 		return;
-	}
 
 	bank = npc_get_bank(mcam, index);
 	index &= (mcam->banksize - 1);
