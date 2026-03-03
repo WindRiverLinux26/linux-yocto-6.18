@@ -3,16 +3,18 @@
  * The driver supports SDE Interface notification
  * The driver supports error injection via SMC call
  *
- * Copyright (C) 2022 Marvell.
+ * Copyright (C) 2024 Marvell.
  */
 
 #include <linux/of_address.h>
+#include <linux/cper.h>
 #include <linux/arm_sdei.h>
 #include <linux/arm-smccc.h>
 #include <linux/sys_soc.h>
 #include <linux/cper.h>
 #include "edac_module.h"
 #include "octeontx_edac.h"
+#include <soc/marvell/octeontx/octeontx_smc.h>
 
 static const struct soc_device_attribute cn10_socinfo[] = {
 	/* cn10ka */
@@ -72,6 +74,12 @@ static const struct of_device_id gic_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, gic_of_match);
 
+static const struct of_device_id ea_of_match[] = {
+	{.name = "ea",},
+	{},
+};
+MODULE_DEVICE_TABLE(of, ea_of_match);
+
 static const struct pci_device_id octeontx_edac_pci_tbl[] = {
 	{ PCI_DEVICE(PCI_VENDOR_ID_CAVIUM, PCI_DEVICE_ID_OCTEONTX2_LMC) },
 	{ PCI_DEVICE(PCI_VENDOR_ID_CAVIUM, PCI_DEVICE_ID_OCTEONTX2_MCC) },
@@ -80,6 +88,13 @@ static const struct pci_device_id octeontx_edac_pci_tbl[] = {
 };
 
 static struct octeontx_ghes_list __ro_after_init ghes_list;
+
+static const char * const severity_strs[] = {
+	"recoverable",
+	"fatal",
+	"corrected",
+	"info",
+};
 
 #define otx_printk(level, fmt, arg...) edac_printk(level, "octeontx", fmt, ##arg)
 
@@ -131,6 +146,7 @@ static ssize_t dev_##reg##_store(struct edac_device_ctl_info *dev,\
 
 
 static const u64 einj_val = 0x5555555555555555;
+u32 octeontx_ghes_record_ver = OCTEONTX_GHES_REC_OLD_VER;
 static u64 einj_fn(void)
 {
 	return einj_val;
@@ -148,9 +164,15 @@ static void octeontx_edac_inject_error(struct octeontx_edac_pvt *pvt)
 	if (soc_device_match(cn10_socinfo)) {
 		arg[0] = CN10K_EDAC_INJECT;
 		arg[1] = 0xd;
-		arg[2] = pvt->address;
-		arg[3] = (error_type >> 8) & 1;
-		arg[4] = error_type & 0xFF;
+		if (pvt->error_type & CN10K_DSS_EINJ_CAP) { // ECC
+			arg[2] = pvt->address; // Contains address of memory to inject error
+			arg[3] = (error_type >> 8) & 1;
+			arg[4] = error_type & 0xFF;
+		} else { // CRC
+			// arg[2] should be set to 0 for CRC error type
+			arg[3] = pvt->error_type;	// Full error type and let ATF handle it.
+			arg[4] = pvt->address;		// Address is in arg[4] instead of arg[2].
+		}
 		arm_smccc_smc(arg[0], arg[1], arg[2], arg[3], arg[4], arg[5], arg[6], arg[7], &res);
 	} else {
 		arg[0] = OCTEONTX2_EDAC_INJECT;
@@ -191,8 +213,13 @@ static void octeontx_edac_inject_error(struct octeontx_edac_pvt *pvt)
 static ssize_t inject(struct octeontx_edac_pvt *pvt,
 		const char *data, size_t count)
 {
-	if (!(pvt->error_type & pvt->ghes->ecc_cap))
+	if (!(pvt->error_type & pvt->ghes->ecc_cap)) {
+		otx_printk(KERN_ERR, "Neither ECC nor CRC flags set. Provide correct error type.\n");
 		return count;
+	} else if (IS_BITMASK_SET(pvt->error_type, (CN10K_DSS_EINJ_CAP | CN10K_DSS_EINJ_CRC))) {
+		otx_printk(KERN_ERR, "Both ECC and CRC flags set. Provide correct error type.\n");
+		return count;
+	}
 
 	if (!isdigit(*data))
 		return count;
@@ -391,8 +418,11 @@ static void octeontx_edac_mem_msg(struct octeontx_ghes_record *rec, char msg[SIZ
 	cper_mem_err_pack(err, &cmem);
 	n += cper_mem_err_location(&cmem, msg);
 
-	if (err->validation_bits & CPER_MEM_VALID_ERROR_TYPE)
-		n += snprintf(msg + n, len - n, "%s ", cper_mem_err_type_str(err->error_type));
+        if (err->validation_bits & CPER_MEM_VALID_ERROR_STATUS)
+		n += snprintf(msg + n, len - n, "status:0x%08llx ", err->error_status);
+        if (err->validation_bits & CPER_MEM_VALID_PA)
+		n += snprintf(msg + n, len - n, "addr: 0x%016llx ", err->physical_addr);
+
 	msg[n] = '\0';
 }
 
@@ -421,8 +451,53 @@ static void octeontx_edac_cpu_msg(struct octeontx_ghes_record *rec, char msg[SIZ
 	u32 len = SIZE;
 	u32 n = 0;
 
-	desc = &rec->core.desc;
-	info = &rec->core.info;
+	if (octeontx_ghes_record_ver == OCTEONTX_GHES_REC_OLD_VER) {
+		desc = &rec->core.desc;
+		info = &rec->core.info;
+	} else {
+		desc = &rec->core_new.desc;
+		info = &rec->core_new.info;
+	}
+
+	n += scnprintf(msg + n, len - n, "%s ", rec->msg);
+	n += scnprintf(msg + n, len - n, "midr=0x%llx ", desc->midr);
+	if (desc->validation_bits & CPER_ARM_VALID_MPIDR)
+		n += scnprintf(msg + n, len - n, "mpidr=0x%llx ", desc->mpidr);
+	if (info->validation_bits & CPER_ARM_INFO_VALID_PHYSICAL_ADDR)
+		n += scnprintf(msg + n, len - n, "paddr=0x%llx ", info->physical_fault_addr);
+	if (info->validation_bits & CPER_ARM_INFO_VALID_VIRT_ADDR)
+		n += scnprintf(msg + n, len - n, "vaddr=0x%llx ", info->virt_fault_addr);
+	if (info->validation_bits & CPER_ARM_INFO_VALID_ERR_INFO)
+		n += scnprintf(msg + n, len - n, "info=0x%llx ", info->error_info);
+	msg[n] = '\0';
+}
+
+static void octeontx_edac_ea_msg(struct octeontx_ghes_record *rec, char msg[SIZE])
+{
+	struct cper_sec_proc_arm *desc = NULL;
+	struct cper_arm_err_info *info = NULL;
+	u32 len = SIZE;
+	u32 n = 0;
+	char pfx[64];
+
+	pr_err("Error records :\n");
+	snprintf(pfx, sizeof(pfx), "%s ", HW_ERR);
+
+	pr_err("%s event severity: %s\n", pfx,
+	       rec->error_severity < ARRAY_SIZE(severity_strs) ?
+	       severity_strs[rec->error_severity] : "unknown");
+
+	pr_err("%s fru_text: %.20s\n", pfx, rec->msg);
+
+	if (octeontx_ghes_record_ver == OCTEONTX_GHES_REC_OLD_VER) {
+		desc = &rec->core.desc;
+		info = &rec->core.info;
+	} else {
+		desc = &rec->core_new.desc;
+		info = &rec->core_new.info;
+	}
+
+	cper_print_proc_arm(pfx, desc, desc->section_length);
 
 	n += scnprintf(msg + n, len - n, "%s ", rec->msg);
 	n += scnprintf(msg + n, len - n, "midr=0x%llx ", desc->midr);
@@ -449,6 +524,8 @@ static void octeontx_edac_mc_wq(struct work_struct *work)
 	u32 head = 0;
 	u32 tail = 0;
 	char msg[SIZE];
+	u64 start_addr_ghes_record;
+	u32 size_rec_in_old_firmware;
 
 	mutex_lock(&ghes->lock);
 
@@ -462,7 +539,16 @@ loop:
 	if (head == tail)
 		goto exit;
 
-	memcpy_fromio(&rec, ring->records + tail, sizeof(rec));
+	if (octeontx_ghes_record_ver == OCTEONTX_GHES_REC_OLD_VER) {
+		start_addr_ghes_record = (u64)ring->records;
+		size_rec_in_old_firmware = sizeof(struct octeontx_ghes_record)
+			- sizeof(struct processor_error_new);
+		memcpy_fromio(&rec, (void *)(start_addr_ghes_record +
+			(size_rec_in_old_firmware * tail)),
+				size_rec_in_old_firmware);
+	} else {
+		memcpy_fromio(&rec, ring->records + tail, sizeof(rec));
+	}
 
 	type = octeontx_edac_severity(rec.error_severity);
 
@@ -529,6 +615,8 @@ loop:
 		octeontx_edac_cpu_msg(&rec, msg);
 		if (kstrtoint(&ghes->name[4], 10, &inst) || inst > 255)
 			inst = 0;
+	} else if (!strcmp(ghes->name, ea_of_match[0].name)) {
+		octeontx_edac_ea_msg(&rec, msg);
 	}
 
 	++tail;
@@ -620,6 +708,12 @@ static int octeontx_ghes_of_match_resource(struct octeontx_ghes_list *list)
 	root = of_find_matching_node(NULL, octeontx_edac_ghes_of_match);
 	if (!root)
 		return -ENODEV;
+
+	if (of_property_read_u32(root, "version", &octeontx_ghes_record_ver)) {
+		otx_printk(KERN_INFO, "old firmware detected will use ghes record old format\n");
+		octeontx_ghes_record_ver = OCTEONTX_GHES_REC_OLD_VER;
+	}
+	otx_printk(KERN_INFO, "rec version:%d\n", octeontx_ghes_record_ver);
 
 	for_each_available_child_of_node(root, node)
 		count++;
@@ -846,6 +940,8 @@ static int octeontx_dss_probe(struct platform_device *pdev)
 		return ret;
 
 	ghes->ecc_cap = CN10K_DSS_EINJ_CAP;
+	if (is_soc_cn10kb())	// Only cn10kb supports CRC injection
+		ghes->ecc_cap |= CN10K_DSS_EINJ_CRC;
 
 	ret = octeontx_edac_mc_init(pdev, ghes);
 
@@ -977,6 +1073,20 @@ static int octeontx_gic_probe(struct platform_device *pdev)
 	return ret;
 }
 
+static int octeontx_ea_probe(struct platform_device *pdev)
+{
+	struct octeontx_edac *ghes = NULL;
+	int ret = 0;
+
+	ret = octeontx_edac_map_resource(pdev, &ghes, NULL);
+	if (ret)
+		return ret;
+
+	ret = octeontx_edac_device_init(pdev, ghes, "ea", ghes->name);
+
+	return ret;
+}
+
 static void octeontx_device_remove(struct platform_device *pdev)
 {
 	struct edac_device_ctl_info *edac_dev = platform_get_drvdata(pdev);
@@ -1072,6 +1182,15 @@ static struct platform_driver gic_edac_drv = {
 	}
 };
 
+static struct platform_driver ea_edac_drv = {
+	.probe = octeontx_ea_probe,
+	.remove = octeontx_device_remove,
+	.driver = {
+		.name = "ea_edac",
+		.of_match_table = ea_of_match,
+	}
+};
+
 static int __init octeontx_edac_init(void)
 {
 	struct platform_device *mdc = NULL;
@@ -1080,6 +1199,7 @@ static int __init octeontx_edac_init(void)
 	struct platform_device *mcc = NULL;
 	struct platform_device *cpu = NULL;
 	struct platform_device *gic = NULL;
+	struct platform_device *ea = NULL;
 	int ret = 0;
 
 	octeontx_edac_msix_init();
@@ -1087,7 +1207,6 @@ static int __init octeontx_edac_init(void)
 	ret = octeontx_ghes_of_match_resource(&ghes_list);
 	if (ret)
 		goto exit0;
-	sdei_init();
 	if (soc_device_match(cn10_socinfo)) {
 
 		ret = platform_driver_register(&dss_edac_drv);
@@ -1124,6 +1243,15 @@ static int __init octeontx_edac_init(void)
 		if (!ret && IS_ERR(gic)) {
 			pr_err("Unable register %s %ld\n", gic_edac_drv.driver.name, PTR_ERR(gic));
 			platform_driver_unregister(&gic_edac_drv);
+		}
+
+		ret = platform_driver_register(&ea_edac_drv);
+		if (!ret)
+			ea = platform_device_register_simple(ea_edac_drv.driver.name,
+							     PLATFORM_DEVID_NONE, NULL, 0);
+		if (!ret && IS_ERR(ea)) {
+			pr_err("Unable register %s %ld\n", ea_edac_drv.driver.name, PTR_ERR(ea));
+			platform_driver_unregister(&ea_edac_drv);
 		}
 	} else {
 		ret = platform_driver_register(&mcc_edac_drv);
@@ -1164,6 +1292,7 @@ static void __exit octeontx_edac_exit(void)
 		platform_driver_unregister(&tad_edac_drv);
 		platform_driver_unregister(&cpu_edac_drv);
 		platform_driver_unregister(&gic_edac_drv);
+		platform_driver_unregister(&ea_edac_drv);
 	} else {
 		platform_driver_unregister(&mcc_edac_drv);
 	}
