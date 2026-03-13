@@ -106,7 +106,7 @@ static void __sysreg_restore_vel2_state(struct kvm_vcpu *vcpu)
 		write_sysreg_el1(__vcpu_sys_reg(vcpu, CPTR_EL2),    SYS_CPACR);
 		write_sysreg_el1(__vcpu_sys_reg(vcpu, TTBR0_EL2),   SYS_TTBR0);
 		write_sysreg_el1(__vcpu_sys_reg(vcpu, TTBR1_EL2),   SYS_TTBR1);
-		write_sysreg_el1(__vcpu_sys_reg(vcpu, TCR_EL2),	    SYS_TCR);
+		write_tcr_el1(__vcpu_sys_reg(vcpu, TCR_EL2));
 		write_sysreg_el1(__vcpu_sys_reg(vcpu, CNTHCTL_EL2), SYS_CNTKCTL);
 	} else {
 		/*
@@ -120,7 +120,7 @@ static void __sysreg_restore_vel2_state(struct kvm_vcpu *vcpu)
 		val = translate_ttbr0_el2_to_ttbr0_el1(__vcpu_sys_reg(vcpu, TTBR0_EL2));
 		write_sysreg_el1(val, SYS_TTBR0);
 		val = translate_tcr_el2_to_tcr_el1(__vcpu_sys_reg(vcpu, TCR_EL2));
-		write_sysreg_el1(val, SYS_TCR);
+		write_tcr_el1(val);
 	}
 
 	if (ctxt_has_tcrx(&vcpu->arch.ctxt)) {
