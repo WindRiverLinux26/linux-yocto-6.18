@@ -9,6 +9,7 @@
 #include <linux/pci.h>
 
 #include "struct.h"
+#include "reg.h"
 #include "../rvu.h"
 
 void cpt_cn20k_rxc_time_cfg(struct rvu *rvu, int blkaddr,
