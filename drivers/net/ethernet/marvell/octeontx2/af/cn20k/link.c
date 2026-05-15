@@ -7,6 +7,7 @@
 #include <linux/xarray.h>
 #include <linux/bitfield.h>
 #include "api.h"
+#include "reg.h"
 
 /* Channel is a 12bit field.
  * 4096 channels are assigned as below across RPM, LBK, SDP and CPT interfaces.
