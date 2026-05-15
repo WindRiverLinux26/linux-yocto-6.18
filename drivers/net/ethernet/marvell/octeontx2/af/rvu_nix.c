@@ -10,6 +10,7 @@
 
 #include "rvu_struct.h"
 #include "rvu_reg.h"
+#include "cn20k/reg.h"
 #include "rvu.h"
 #include "npc.h"
 #include "mcs.h"
