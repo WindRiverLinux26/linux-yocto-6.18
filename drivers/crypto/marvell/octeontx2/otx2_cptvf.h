@@ -8,6 +8,8 @@
 #include "mbox.h"
 #include "otx2_cptlf.h"
 
+#define CPT_CN20K_VF_MBOX_BASE	0xc0000
+
 struct otx2_cptvf_dev {
 	void __iomem *reg_base;		/* Register start address */
 	void __iomem *pfvf_mbox_base;	/* PF-VF mbox start address */
@@ -26,6 +28,7 @@ struct otx2_cptvf_dev {
 };
 
 irqreturn_t otx2_cptvf_pfvf_mbox_intr(int irq, void *arg);
+irqreturn_t cptvf_cn20k_pfvf_mbox_intr(int irq, void *arg);
 void otx2_cptvf_pfvf_mbox_handler(struct work_struct *work);
 int otx2_cptvf_send_eng_grp_num_msg(struct otx2_cptvf_dev *cptvf, int eng_type);
 int otx2_cptvf_send_kvf_limits_msg(struct otx2_cptvf_dev *cptvf);
