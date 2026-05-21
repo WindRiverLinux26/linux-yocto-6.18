@@ -316,6 +316,9 @@ int rvu_get_blkaddr(struct rvu *rvu, int blktype, u16 pcifunc)
 	case BLKTYPE_ML:
 		blkaddr = BLKADDR_ML;
 		goto exit;
+	case BLKTYPE_PSW:
+		blkaddr = BLKADDR_PSW;
+		goto exit;
 	}
 
 	/* Check if this is a RVU PF or VF */
@@ -470,6 +473,9 @@ void rvu_update_rsrc_map(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	case BLKADDR_ML:
 		attach ? pfvf->mllfs++ : pfvf->mllfs--;
 		num_lfs = pfvf->mllfs;
+		break;
+	case BLKADDR_PSW:
+		attach ? pfvf->pswlfs++ : pfvf->pswlfs--;
 		break;
 	}
 
@@ -1457,6 +1463,8 @@ u16 rvu_get_rsrc_mapcount(struct rvu_pfvf *pfvf, int blkaddr)
 		return pfvf->dpi1_lfs;
 	case BLKADDR_ML:
 		return pfvf->mllfs;
+	case BLKADDR_PSW:
+		return pfvf->pswlfs;
 	}
 	return 0;
 }
@@ -3610,6 +3618,8 @@ static void rvu_blklf_teardown(struct rvu *rvu, u16 pcifunc, u8 blkaddr)
 		}
 		rvu_sso_cleanup_xaq_aura(rvu, pcifunc, num_lfs);
 	}
+	if (block->addr == BLKADDR_PSW)
+		rvu_psw_epf_teardown(rvu, pcifunc, block->addr);
 
 	for (slot = 0; slot < num_lfs; slot++) {
 		lf = rvu_get_lf(rvu, block, pcifunc, slot);
@@ -3639,6 +3649,9 @@ static void rvu_blklf_teardown(struct rvu *rvu, u16 pcifunc, u8 blkaddr)
 					    slot);
 		else if (block->addr == BLKADDR_ML)
 			rvu_ml_lf_teardown(rvu, pcifunc, lf, slot);
+		else if (block->addr == BLKADDR_PSW)
+			rvu_psw_lf_teardown(rvu, pcifunc, block->addr, lf,
+					    slot);
 
 		err = rvu_lf_reset(rvu, block, lf);
 		if (err) {
@@ -3695,6 +3708,7 @@ void __rvu_flr_handler(struct rvu *rvu, u16 pcifunc)
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_NPA);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_DPI0);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_DPI1);
+	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_PSW);
 	rvu_reset_lmt_map_tbl(rvu, pcifunc);
 	rvu_detach_rsrcs(rvu, NULL, pcifunc);
 	rvu_sso_pfvf_rst(rvu, pcifunc);
