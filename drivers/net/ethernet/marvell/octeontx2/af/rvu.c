@@ -22,6 +22,7 @@
 #include "rvu_trace.h"
 #include "rvu_npc_hash.h"
 #include "rvu_eblock.h"
+#include "rvu_eblock_reg.h"
 #include "cn20k/reg.h"
 #include "cn20k/api.h"
 #include "cn20k/npc.h"
@@ -312,6 +313,9 @@ int rvu_get_blkaddr(struct rvu *rvu, int blktype, u16 pcifunc)
 			goto exit;
 		}
 		break;
+	case BLKTYPE_ML:
+		blkaddr = BLKADDR_ML;
+		goto exit;
 	}
 
 	/* Check if this is a RVU PF or VF */
@@ -462,6 +466,10 @@ void rvu_update_rsrc_map(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	case BLKADDR_DPI1:
 		attach ? pfvf->dpi1_lfs++ : pfvf->dpi1_lfs--;
 		num_lfs = pfvf->dpi1_lfs;
+		break;
+	case BLKADDR_ML:
+		attach ? pfvf->mllfs++ : pfvf->mllfs--;
+		num_lfs = pfvf->mllfs;
 		break;
 	}
 
@@ -634,6 +642,7 @@ static void rvu_reset_all_blocks(struct rvu *rvu)
 	rvu_block_reset(rvu, BLKADDR_REE0, REE_AF_BLK_RST);
 	rvu_block_reset(rvu, BLKADDR_REE1, REE_AF_BLK_RST);
 	rvu_block_reset(rvu, BLKADDR_SDP, SDP_AF_BLK_RST);
+	rvu_block_reset(rvu, BLKADDR_ML, ML_AF_BLK_RST);
 }
 
 void rvu_reset_blk_lfcfg(struct rvu *rvu, struct rvu_block *block)
@@ -1446,6 +1455,8 @@ u16 rvu_get_rsrc_mapcount(struct rvu_pfvf *pfvf, int blkaddr)
 		return pfvf->dpilfs;
 	case BLKADDR_DPI1:
 		return pfvf->dpi1_lfs;
+	case BLKADDR_ML:
+		return pfvf->mllfs;
 	}
 	return 0;
 }
@@ -1470,6 +1481,8 @@ static bool is_blktype_attached(struct rvu_pfvf *pfvf, int blktype)
 		return pfvf->ree0_lfs || pfvf->ree1_lfs;
 	case BLKTYPE_DPI:
 		return pfvf->dpilfs || pfvf->dpi1_lfs;
+	case BLKTYPE_ML:
+		return !!pfvf->mllfs;
 	}
 
 	return false;
@@ -3434,6 +3447,8 @@ static void rvu_blklf_teardown(struct rvu *rvu, u16 pcifunc, u8 blkaddr)
 			 (block->addr == BLKADDR_DPI1))
 			rvu_dpi_lf_teardown(rvu, pcifunc, block->addr, lf,
 					    slot);
+		else if (block->addr == BLKADDR_ML)
+			rvu_ml_lf_teardown(rvu, pcifunc, lf, slot);
 
 		err = rvu_lf_reset(rvu, block, lf);
 		if (err) {
@@ -3483,6 +3498,7 @@ void __rvu_flr_handler(struct rvu *rvu, u16 pcifunc)
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_CPT1);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_REE0);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_REE1);
+	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_ML);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_TIM);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_SSOW);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_SSO);
