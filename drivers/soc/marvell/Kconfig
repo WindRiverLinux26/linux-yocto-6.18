@@ -34,6 +34,14 @@ config OCTEONTX2_DPI_PF
 	  This driver intializes DPI PF device and enables VFs for supporting
 	  different types of DMA transfers.
 
+config OCTEONTX_INFO
+	tristate "OcteonTX Info driver"
+	depends on PROC_FS
+	help
+	  provides procfs interface to board information like board name, board revision
+	  mac addresses, board serial number and more. These are boards housing Marvell
+	  OcteonTX family chipsets.
+
 config MRVL_SWUP
 	tristate "Marvell firmware secure update"
 	depends on ARM64
