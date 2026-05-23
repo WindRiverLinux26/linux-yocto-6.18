@@ -4,3 +4,4 @@ obj-y 		+= hw-access/
 obj-y		+= octeontx2-dpi/
 obj-$(CONFIG_OCTEONTX_INFO) += octeontx_info.o
 obj-$(CONFIG_MRVL_SWUP) += mrvl-swup/
+obj-$(CONFIG_OCTEONTX2_PCI_CONSOLE) += octeontx2-pcicons/
