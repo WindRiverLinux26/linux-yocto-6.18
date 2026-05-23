@@ -34,4 +34,15 @@ config OCTEONTX2_DPI_PF
 	  This driver intializes DPI PF device and enables VFs for supporting
 	  different types of DMA transfers.
 
+config MRVL_SWUP
+	tristate "Marvell firmware secure update"
+	depends on ARM64
+	help
+	  Provide debugfs interface for firmware update.
+	  Supported on cnXX family.
+	  Currently supported operations:
+	    -> TIM Version check
+	    -> TIM Hash verification
+	    -> TIM firmware update
+
 endmenu
