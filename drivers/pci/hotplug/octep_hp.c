@@ -166,7 +166,7 @@ octep_hp_register_slot(struct octep_hp_controller *hp_ctrl,
 
 	snprintf(slot_name, sizeof(slot_name), "octep_hp_%u", slot_number);
 	ret = pci_hp_register(&hp_slot->slot, hp_ctrl->pdev->bus,
-			      PCI_SLOT(pdev->devfn), slot_name);
+			      slot_number, slot_name);
 	if (ret) {
 		kfree(hp_slot);
 		return ERR_PTR(ret);
@@ -331,8 +331,18 @@ static void octep_hp_irq_cleanup(void *data)
 	struct octep_hp_controller *hp_ctrl = data;
 
 	pci_free_irq_vectors(hp_ctrl->pdev);
-	flush_work(&hp_ctrl->work);
 	octep_hp_scratch_write(hp_ctrl, OCTEP_HP_SCRATCH_OFF);
+}
+
+static void octep_hp_work_cleanup(void *data)
+{
+	struct octep_hp_controller *hp_ctrl = data;
+	enum octep_hp_intr_type type;
+
+	for (type = OCTEP_HP_INTR_ENA; type < OCTEP_HP_INTR_MAX; type++)
+		disable_irq(hp_ctrl->intr[type].number);
+
+	flush_work(&hp_ctrl->work);
 }
 
 static int octep_hp_request_irq(struct octep_hp_controller *hp_ctrl,
@@ -402,7 +412,7 @@ static int octep_hp_controller_setup(struct pci_dev *pdev,
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "Failed to alloc MSI-X vectors\n");
 
-	ret = devm_add_action(&pdev->dev, octep_hp_irq_cleanup, hp_ctrl);
+	ret = devm_add_action_or_reset(&pdev->dev, octep_hp_irq_cleanup, hp_ctrl);
 	if (ret)
 		return dev_err_probe(&pdev->dev, ret, "Failed to add IRQ cleanup action\n");
 
@@ -451,14 +461,19 @@ static int octep_hp_pci_probe(struct pci_dev *pdev,
 					     "Failed to register hotplug slot %u\n",
 					     slot_number);
 
-		ret = devm_add_action(&pdev->dev, octep_hp_deregister_slot,
-				      hp_slot);
+		ret = devm_add_action_or_reset(&pdev->dev, octep_hp_deregister_slot,
+					       hp_slot);
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "Failed to add action for deregistering slot %u\n",
 					     slot_number);
 		slot_number++;
 	}
+
+	ret = devm_add_action_or_reset(&pdev->dev, octep_hp_work_cleanup, hp_ctrl);
+	if (ret)
+		return dev_err_probe(&pdev->dev, ret,
+				     "Failed to add work cleanup action\n");
 
 	octep_hp_scratch_write(hp_ctrl, OCTEP_HP_SCRATCH_ON);
 	return 0;
