@@ -16,6 +16,7 @@
 #include <linux/io.h>
 #include <linux/mm.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/overflow.h>
 #include <linux/uaccess.h>
 #include <linux/pci.h>
@@ -28,6 +29,7 @@
 #include "rvu.h"
 #include "mbox.h"
 #include "lmac_common.h"
+#include "hw_access.h"
 
 #define OCTEONTX_ACCESS_REG_SMCID 0xc2000fff
 
@@ -72,18 +74,6 @@ struct hw_link_info {
 	u8 cgx_id;
 	u8 lmac_id;
 	struct cgx_link_user_info link_info;
-};
-
-struct hw_csr_mapping {
-	void __iomem *reg_base;
-	bool mapped;
-};
-
-struct hw_priv_data {
-	struct hw_csr_mapping *map;
-	u32 total_mappings;
-	struct rvu *rvu;
-	struct pci_dev *pdev;
 };
 
 struct hw_csr_lookup_tbl {
@@ -150,8 +140,22 @@ static const struct hw_csr_lookup_tbl lkp_tbl_cn10k[] = {
 	{ 0x87E053000000, 0x10000, 1, 0, 1, 0, 0xFFFF },
 	/* MCS(0..7)_PF_BAR0 : BAR0 is 15 MB; expose low 8 MB (power of 2) */
 	{ 0x87E080000000, 0x800000, 8, 24, 1, 0, 0x7FFFFF },
-	/* RPM(0..2)_PF_BAR0 : BAR0 = 8 MB */
+	/*
+	 * GSERM(0..2,15)_PF_BAR0 : Marvell SerDes CSRs; BAR0 = 1 MB. alpha=16
+	 * also covers the GSERM broadcast alias at index 15; indices 3..14 are
+	 * reserved on silicon (benign dead branches in the match loop).
+	 */
+	{ 0x87E0A0000000, 0x100000, 16, 24, 1, 0, 0xFFFFF },
+	/* GSERM(0..2,15)_PF_BAR4 : MSI-X tables, above the 1 MB BAR0 window */
+	{ 0x87E0A0F00000, 0x100000, 16, 24, 1, 0, 0xFFFFF },
+	/* RPM(0..2)_PF_BAR0 : BAR0 = 8 MB; holds all functional RPM CSRs */
 	{ 0x87E0E0000000, 0x800000, 3, 24, 1, 0, 0x7FFFFF },
+	/*
+	 * RPM(0..2)_PF_BAR4 : second 8 MB of each 16 MB RPM stride. Holds the
+	 * MSI-X tables (RPMX_MSIX_VEC(X)_ADDR/CTL, RPMX_MSIX_PBA(X)) which live
+	 * above the 8 MB BAR0 window and are otherwise unreachable.
+	 */
+	{ 0x87E0E0800000, 0x800000, 3, 24, 1, 0, 0x7FFFFF },
 	/* IOBN(0..2)_PF_BAR0 : moved from 0x87E0F0 on CN9 to 0x87E120 on CN10K */
 	{ 0x87E120000000, 0x100000, 3, 24, 1, 0, 0xFFFFF },
 	/* NCB(0..4)_PF_BAR0 : CN10K-only block */
@@ -170,11 +174,33 @@ static const struct hw_csr_lookup_tbl lkp_tbl_cn10k[] = {
 	{ 0x87E380000000, 0x800000, 65, 24, 1, 0, 0x7FFFFF },
 };
 
+/*
+ * CN20K Allowed register ranges
+ */
+static const struct hw_csr_lookup_tbl lkp_tbl_cn20k[] = {
+	/* RPM(0..2)_PF_BAR0 : BAR0 = 8 MB; all functional RPM CSRs (USX & 200) */
+	{ 0xC0E000000000, 0x800000, 3, 32, 1, 0, 0x7FFFFF },
+	/* RPM(0..2)_PF_BAR4 : MSI-X tables, +8 MB into each 4 GB RPM stride */
+	{ 0xC0E080000000, 0x800000, 3, 32, 1, 0, 0x7FFFFF },
+	/* GSERM(0,31)_PF_BAR0 : Marvell SerDes */
+	{ 0xC1C000000000, 0x400000, 32, 32, 1, 0, 0x3FFFFF },
+	/* GSERM(0,31)_PF_BAR4 : MSI-X tables, +8 MB into each 4 GB stride */
+	{ 0xC1C080000000, 0x400000, 32, 32, 1, 0, 0x3FFFFF },
+	/* GSERH(0,23)_PF_BAR0 : Marvell SerDes */
+	{ 0xC1E000000000, 0x400000, 24, 32, 1, 0, 0x3FFFFF },
+	/* GSERH(0,23)_PF_BAR4 : MSI-X tables, +8 MB into each 4 GB stride */
+	{ 0xC1E080000000, 0x400000, 24, 32, 1, 0, 0x3FFFFF },
+};
+
 /* Selected at module init based on SoC family */
 static const struct hw_csr_lookup_tbl *csr_tbl;
-static unsigned int csr_tbl_len;
-static unsigned int csr_tbl_max_alpha;
-static unsigned int csr_tbl_max_beta;
+/*
+ * Exported via hw_access.h so hw_access_debugfs.c can size its own
+ * per-instance ioremap array consistently with the chrdev open path.
+ */
+unsigned int csr_tbl_len;
+unsigned int csr_tbl_max_alpha;
+unsigned int csr_tbl_max_beta;
 
 #define HW_ACCESS_TYPE			120
 
@@ -206,11 +232,14 @@ static int select_csr_tbl(void)
 	if (is_soc_cn10kx()) {
 		t = lkp_tbl_cn10k;
 		n = ARRAY_SIZE(lkp_tbl_cn10k);
+	} else if (is_soc_cn20kx()) {
+		t = lkp_tbl_cn20k;
+		n = ARRAY_SIZE(lkp_tbl_cn20k);
 	} else if (is_soc_cn9x()) {
 		t = lkp_tbl_cn9x;
 		n = ARRAY_SIZE(lkp_tbl_cn9x);
 	} else {
-		pr_err("hw_access: unsupported SoC; driver handles CN9XXX and CN10K only\n");
+		pr_err("hw_access: unsupported SoC; driver handles CN9XXX, CN10K and CN20K only\n");
 		return -ENODEV;
 	}
 
@@ -303,8 +332,11 @@ create_mapping(struct hw_priv_data *priv_data, void __iomem **reg_base,
  * beta (FUNC/VF in RVU) attributes. Since each HW may have different alpha/beta
  * components, sizes to map, masking the register offsets, a lookup table is
  * defined where each index represents different values for different HWs.
+ *
+ * Exported (non-static) so the debugfs interface in hw_access_debugfs.c can
+ * reuse the same translation + lazy-ioremap path.
  */
-static int
+int
 setup_csr_mapping(struct hw_priv_data *priv_data, u64 addr,
 		  void __iomem **reg_base, u64 *offset)
 {
@@ -360,8 +392,8 @@ destroy_mapping(struct hw_priv_data *priv_data, int idx)
 	}
 }
 
-/* Releasing the mappings */
-static void
+/* Releasing the mappings. Exported for the debugfs cleanup path. */
+void
 release_csr_mapping(struct hw_priv_data *priv_data)
 {
 	unsigned int i, j, k, idx;
@@ -809,6 +841,14 @@ static int __init hw_access_module_init(void)
 	debugfs_create_x64("reg_addr", 0644, dirret, &reg_addr);
 	/* create file for choosing between 32 & 64 bit data */
 	debugfs_create_bool("size_32", 0644, dirret, &size_32);
+
+	/*
+	 * Non-secure CSR debugfs interface (/sys/kernel/debug/hw_access/).
+	 * Implemented in hw_access_debugfs.c; failure is non-fatal so the
+	 * chrdev / secure interfaces still come up.
+	 */
+	hw_access_debugfs_init();
+
 	return 0;
 }
 
@@ -818,6 +858,9 @@ static void __exit hw_access_module_exit(void)
 	class_destroy(hw_reg_class);
 	unregister_chrdev(major_no, DEVICE_NAME);
 	debugfs_remove_recursive(dirret);
+
+	/* Non-secure debugfs interface; safe to call even if init failed. */
+	hw_access_debugfs_exit();
 }
 
 module_init(hw_access_module_init);
