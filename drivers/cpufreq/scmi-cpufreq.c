@@ -317,10 +317,20 @@ static int scmi_cpufreq_init(struct cpufreq_policy *policy)
 							SCMI_EVENT_PERFORMANCE_LIMITS_CHANGED,
 							&priv->domain_id,
 							&priv->limit_notify_nb);
-	if (ret)
+	if (ret == -EOPNOTSUPP) {
+		/*
+		 * The firmware does not advertise limit-change notifications
+		 * for this domain. This is a valid configuration, so just keep
+		 * the static QoS limits request and carry on quietly.
+		 */
+		dev_dbg(&sdev->dev,
+			"limits change notifier not supported for domain %d\n",
+			priv->domain_id);
+	} else if (ret) {
 		dev_warn(&sdev->dev,
-			 "failed to register for limits change notifier for domain %d\n",
-			 priv->domain_id);
+			 "failed to register for limits change notifier for domain %d: %d\n",
+			 priv->domain_id, ret);
+	}
 
 	return 0;
 
