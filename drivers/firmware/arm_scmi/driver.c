@@ -2755,8 +2755,8 @@ scmi_txrx_setup(struct scmi_info *info, struct device_node *of_node,
 	}
 
 	if (ret)
-		dev_err(info->dev,
-			"failed to setup channel for protocol:0x%X\n", prot_id);
+		dev_err_probe(info->dev, ret,
+			      "failed to setup channel for protocol:0x%X\n", prot_id);
 
 	return ret;
 }
