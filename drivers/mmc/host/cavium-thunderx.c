@@ -379,14 +379,22 @@ error:
 static void thunder_mmc_remove(struct pci_dev *pdev)
 {
 	struct cvm_mmc_host *host = pci_get_drvdata(pdev);
+	bool has_acpi;
 	u64 dma_cfg;
 	int i;
+
+	has_acpi = has_acpi_companion(&pdev->dev);
 
 	for (i = 0; i < CAVIUM_MAX_MMC; i++) {
 		if (host->slot[i])
 			cvm_mmc_of_slot_remove(host->slot[i]);
-		if (host->slot_pdev[i])
-			of_platform_device_destroy(&host->slot_pdev[i]->dev, NULL);
+		if (host->slot_pdev[i]) {
+			if (has_acpi)
+				platform_device_unregister(host->slot_pdev[i]);
+			else
+				of_platform_device_destroy(&host->slot_pdev[i]->dev, NULL);
+			host->slot_pdev[i] = NULL;
+		}
 	}
 
 	dma_cfg = readq(host->dma_base + MIO_EMM_DMA_CFG(host));
