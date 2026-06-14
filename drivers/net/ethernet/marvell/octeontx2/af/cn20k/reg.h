@@ -102,7 +102,6 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define ALTAF_FLR				BIT_ULL(0)
 #define ALTAF_RDY				BIT_ULL(1)
 
-#define ALTAF_FLR				BIT_ULL(0)
 /* NPC registers */
 #define NPC_AF_INTFX_EXTRACTORX_CFG(a, b) \
 	(0x20c000ull | (a) << 16 | (b) << 8)
@@ -130,9 +129,6 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define NIX_AF_CN20K_RX_CPTX_INST_QSEL(a)	(0x3C0 | (a) << 16)
 #define NIX_AF_CN20K_RX_CPTX_CREDIT(a)		(0x3D0 | (a) << 16)
 #define NIX_AF_RX_PROT_FIELDX_INLINEX(a, b)	(0x4c00 | (a) << 6 | (b) << 3)
-#define NIX_AF_LFX_RX_INLINE_SA_BASE(a, b)	(0x4240 | (a) << 17 | (b) << 3)
-#define NIX_AF_LFX_RX_INLINE_CFG0(a, b)		(0x4280 | (a) << 17 | (b) << 3)
-#define NIX_AF_LFX_RX_INLINE_CFG1(a, b)		(0x42c0 | (a) << 17 | (b) << 3)
 #define NIX_AF_LFX_RX_INLINE_SA_BASE(a, b)	(0x4240 | (a) << 17 | (b) << 3)
 #define NIX_AF_LFX_RX_INLINE_CFG0(a, b)		(0x4280 | (a) << 17 | (b) << 3)
 #define NIX_AF_LFX_RX_INLINE_CFG1(a, b)		(0x42c0 | (a) << 17 | (b) << 3)
