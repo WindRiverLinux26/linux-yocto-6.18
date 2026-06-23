@@ -412,6 +412,7 @@ struct mbox_msghdr *otx2_mbox_alloc_msg_rsp(struct otx2_mbox *mbox, int devid,
 {
 	struct otx2_mbox_dev *mdev = &mbox->dev[devid];
 	struct mbox_msghdr *msghdr = NULL;
+	struct mbox_msghdr *rsphdr = NULL;
 	struct mbox_hdr *mboxhdr = NULL;
 
 	spin_lock(&mdev->mbox_lock);
@@ -428,6 +429,13 @@ struct mbox_msghdr *otx2_mbox_alloc_msg_rsp(struct otx2_mbox *mbox, int devid,
 	mdev->num_msgs++;
 
 	msghdr = mdev->mbase + mbox->tx_start + msgs_offset + mdev->msg_size;
+
+	/* Invalidate sig in response slot so that a hung recipient that never
+	 * writes a reply is detected when checking the response messages.
+	 */
+	rsphdr = (struct mbox_msghdr *)(mdev->mbase + mbox->rx_start +
+					msgs_offset + mdev->rsp_size);
+	rsphdr->sig = 0;
 
 	/* Clear the whole msg region */
 	memset(msghdr, 0, size);
@@ -466,7 +474,8 @@ struct mbox_msghdr *otx2_mbox_get_rsp(struct otx2_mbox *mbox, int devid,
 		struct mbox_msghdr *prsp = mdev->mbase + irsp;
 
 		if (msg == pmsg) {
-			if (pmsg->id != prsp->id)
+			if (prsp->sig != OTX2_MBOX_RSP_SIG ||
+			    pmsg->id != prsp->id)
 				goto error;
 			spin_unlock(&mdev->mbox_lock);
 			return prsp;
@@ -498,6 +507,15 @@ int otx2_mbox_check_rsp_msgs(struct otx2_mbox *mbox, int devid)
 	for (msgs = 0; msgs < mdev->msgs_acked; msgs++) {
 		struct mbox_msghdr *preq = mdev->mbase + ireq;
 		struct mbox_msghdr *prsp = mdev->mbase + irsp;
+
+		/* Detect a hung recipient: sig remains 0 (invalidated at alloc
+		 * time) if the response slot was never filled by the peer.
+		 */
+		if (prsp->sig != OTX2_MBOX_RSP_SIG) {
+			trace_otx2_msg_check(mbox->pdev, preq->id,
+					     prsp->id, prsp->rc);
+			goto exit;
+		}
 
 		if (preq->id != prsp->id) {
 			trace_otx2_msg_check(mbox->pdev, preq->id,
