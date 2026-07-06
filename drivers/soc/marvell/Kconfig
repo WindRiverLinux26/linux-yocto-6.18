@@ -166,6 +166,18 @@ config MARVELL_OCTEON_RVU_GEN_PF
 
 	 Say 'Yes' to this driver if you have such a RVU PF device.
 
+config MRVL_SWUP
+        tristate "Marvell firmware secure update"
+        depends on ARM64
+        select CMA if ARM64_4K_PAGES || ARM64_16K_PAGES
+        help
+          Provide debugfs interface for firmware update.
+          Supported on cnXX family.
+          Currently supported operations:
+            -> TIM Version check
+            -> TIM Hash verification
+            -> TIM firmware update
+
 config MARVELL_PTM_EP
 	tristate "Marvell PCIe PTM EP"
 	default m
