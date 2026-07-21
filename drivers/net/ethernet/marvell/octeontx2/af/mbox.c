@@ -433,9 +433,11 @@ struct mbox_msghdr *otx2_mbox_alloc_msg_rsp(struct otx2_mbox *mbox, int devid,
 	/* Invalidate sig in response slot so that a hung recipient that never
 	 * writes a reply is detected when checking the response messages.
 	 */
-	rsphdr = (struct mbox_msghdr *)(mdev->mbase + mbox->rx_start +
-					msgs_offset + mdev->rsp_size);
-	rsphdr->sig = 0;
+	if (size_rsp) {
+		rsphdr = (struct mbox_msghdr *)(mdev->mbase + mbox->rx_start +
+				msgs_offset + mdev->rsp_size);
+		rsphdr->sig = 0;
+	}
 
 	/* Clear the whole msg region */
 	memset(msghdr, 0, size);
