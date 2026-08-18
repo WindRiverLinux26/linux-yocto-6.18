@@ -1192,109 +1192,242 @@ static int cdns_xspi_prepare_transfer(int cs, int dir, int len, u32 *cmd_regs)
 	return 0;
 }
 
+/*
+ * Position within a chip-select-asserted group of transfers, used to walk the
+ * group as one contiguous SPI byte stream regardless of transfer boundaries.
+ */
+struct cdns_xspi_stream_pos {
+	struct spi_transfer *t;
+	size_t off;
+};
+
+static void cdns_xspi_stream_fixup(struct cdns_xspi_stream_pos *p,
+				   struct spi_transfer *cs_group_last)
+{
+	while (p->off >= p->t->len) {
+		if (p->t == cs_group_last)
+			return;
+		p->t = list_next_entry(p->t, transfer_list);
+		p->off = 0;
+	}
+}
+
+/*
+ * Gather the next @nbytes MOSI bytes of the group into @buf, pulling from each
+ * transfer's tx_buf, or clocking 0x00 for receive-only transfers.
+ */
+static void cdns_xspi_stream_gather(struct cdns_xspi_stream_pos *p,
+				    struct spi_transfer *cs_group_last,
+				    u8 *buf, size_t nbytes)
+{
+	size_t i;
+
+	for (i = 0; i < nbytes; i++) {
+		const u8 *tx;
+
+		cdns_xspi_stream_fixup(p, cs_group_last);
+		tx = p->t->tx_buf;
+		buf[i] = tx ? tx[p->off] : 0x00;
+		p->off++;
+	}
+}
+
+/*
+ * Scatter @nbytes captured MISO bytes from @buf back into each transfer's rx_buf,
+ * skipping transmit-only transfers.
+ */
+static void cdns_xspi_stream_scatter(struct cdns_xspi_stream_pos *p,
+				     struct spi_transfer *cs_group_last,
+				     const u8 *buf, size_t nbytes)
+{
+	size_t i;
+
+	for (i = 0; i < nbytes; i++) {
+		u8 *rx;
+
+		cdns_xspi_stream_fixup(p, cs_group_last);
+		rx = p->t->rx_buf;
+		if (rx)
+			rx[p->off] = buf[i];
+		p->off++;
+	}
+}
+
+static void cdns_xspi_xfer_fn_start(struct cdns_xspi_dev *cdns_xspi, int cs)
+{
+	u32 xfer_control = readl(cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
+
+	cdns_xspi->current_xfer_qword = 0;
+	cdns_xspi->xfer_in_progress = true;
+	xfer_control |= (XFER_RECEIVE_ENABLE |
+			 XFER_CLK_CAPTURE_POL |
+			 XFER_FUNC_START |
+			 XFER_SOFT_RESET |
+			 FIELD_PREP(XFER_CS_N_HOLD, (1 << cs)));
+	xfer_control &= ~(XFER_FUNC_ENABLE | XFER_CLK_DRIVE_POL);
+	writel(xfer_control, cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
+}
+
+static void cdns_xspi_xfer_fn_stop(struct cdns_xspi_dev *cdns_xspi)
+{
+	u32 xfer_control = readl(cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
+
+	xfer_control &= ~(XFER_RECEIVE_ENABLE | XFER_SOFT_RESET);
+	writel(xfer_control, cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
+	cdns_xspi->xfer_in_progress = false;
+}
+
+/*
+ * Clock one chip-select-asserted group [@cs_group_first .. @cs_group_last] as a single
+ * contiguous SPI stream in windows of up to 256 bytes, then distribute the
+ * captured MISO bytes back to the per-transfer receive buffers.
+ *
+ * Treating the group as one stream (rather than each transfer in isolation)
+ * is what lets a command transfer followed by a receive-only transfer behave
+ * as one flash read, keeps large transmit transfers from re-injecting the
+ * opcode at the 256-byte window boundary, and keeps the receive FIFO aligned.
+ */
+static int cdns_xspi_xfer_group(struct cdns_xspi_dev *cdns_xspi, int cs,
+				struct spi_transfer *cs_group_first,
+				struct spi_transfer *cs_group_last, size_t group_len)
+{
+	const size_t max_win = XFER_QWORD_BYTECOUNT * XFER_QWORD_COUNT;
+	struct cdns_xspi_stream_pos txp = { cs_group_first, 0 };
+	struct cdns_xspi_stream_pos rxp = { cs_group_first, 0 };
+	size_t done = 0;
+
+	while (done < group_len) {
+		u8 win_tx[XFER_QWORD_BYTECOUNT * XFER_QWORD_COUNT];
+		u8 win_rx[XFER_QWORD_BYTECOUNT * XFER_QWORD_COUNT];
+		size_t win = min_t(size_t, max_win, group_len - done);
+		u32 cmd_regs[6];
+		u8 *rp;
+		int j;
+
+		cdns_xspi_stream_gather(&txp, cs_group_last, win_tx, win);
+
+		if (win < 10) {
+			/* Short op with no separate data phase. */
+			cdns_xspi_prepare_generic(cs, win_tx, win, false, cmd_regs);
+			cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
+			if (cdns_xspi_stig_ready(cdns_xspi, true))
+				return -EIO;
+		} else {
+			/*
+			 * The first byte is clocked as the command byte: the
+			 * flash opcode for the first window, or an ordinary
+			 * data byte for continuation windows (chip select stays
+			 * asserted, so the flash does not re-decode it). The
+			 * rest is streamed as the data phase.
+			 */
+			cdns_xspi_prepare_generic(cs, win_tx, 1, true, cmd_regs);
+			cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
+
+			cdns_xspi->out_buffer = win_tx + 1;
+			cdns_xspi->in_buffer = win_tx + 1;
+
+			cdns_xspi_prepare_transfer(cs, 1, win - 1, cmd_regs);
+			cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
+			if (cdns_xspi_sdma_ready(cdns_xspi, true))
+				return -EIO;
+			cdns_xspi_sdma_handle(cdns_xspi);
+			if (cdns_xspi_stig_ready(cdns_xspi, true))
+				return -EIO;
+		}
+
+		/*
+		 * Drain exactly @win captured bytes so the receive FIFO stays
+		 * aligned across windows, then hand them to the rx buffers.
+		 */
+		rp = win_rx;
+		for (j = 0; j < win / XFER_QWORD_BYTECOUNT; j++)
+			cdns_xspi_read_single_qword(cdns_xspi, &rp);
+		cdns_xspi_finish_read(cdns_xspi, &rp, win);
+
+		cdns_xspi_stream_scatter(&rxp, cs_group_last, win_rx, win);
+		done += win;
+	}
+
+	return 0;
+}
+
 static int cdns_xspi_transfer_one_message(struct spi_controller *host,
 					  struct spi_message *m)
 {
 	struct cdns_xspi_dev *cdns_xspi = spi_controller_get_devdata(host);
 	struct spi_device *spi = m->spi;
 	struct spi_transfer *t = NULL;
-
-	const int max_len = XFER_QWORD_BYTECOUNT * XFER_QWORD_COUNT;
-	int current_cycle_count;
+	struct spi_transfer *cs_group_first = NULL;
+	struct spi_transfer *cs_group_last;
+	size_t group_len = 0;
 	int cs = spi_get_chipselect(spi, 0);
-	int cs_change = 0;
+	int ret = 0;
 
-	if (cdns_xspi_wait_for_controller_idle(cdns_xspi) < 0)
-		return -EIO;
+	if (cdns_xspi_wait_for_controller_idle(cdns_xspi) < 0) {
+		ret = -EIO;
+		goto done;
+	}
 
 	writel(FIELD_PREP(CDNS_XSPI_CTRL_WORK_MODE, CDNS_XSPI_WORK_MODE_STIG),
 	       cdns_xspi->iobase + CDNS_XSPI_CTRL_CONFIG_REG);
 
-	/* Enable xfer state machine */
-	if (!cdns_xspi->xfer_in_progress) {
-		u32 xfer_control = readl(cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
-
-		cdns_xspi->current_xfer_qword = 0;
-		cdns_xspi->xfer_in_progress = true;
-		xfer_control |= (XFER_RECEIVE_ENABLE |
-				 XFER_CLK_CAPTURE_POL |
-				 XFER_FUNC_START |
-				 XFER_SOFT_RESET |
-				 FIELD_PREP(XFER_CS_N_HOLD, (1 << cs)));
-		xfer_control &= ~(XFER_FUNC_ENABLE | XFER_CLK_DRIVE_POL);
-		writel(xfer_control, cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
-	}
+	/* Enable xfer state machine (keeps chip select asserted). */
+	if (!cdns_xspi->xfer_in_progress)
+		cdns_xspi_xfer_fn_start(cdns_xspi, cs);
 
 	list_for_each_entry(t, &m->transfers, transfer_list) {
-		u8 *txd = (u8 *) t->tx_buf;
-		u8 *rxd = (u8 *) t->rx_buf;
-		u8 data[10];
-		u32 cmd_regs[6];
+		bool last = list_is_last(&t->transfer_list, &m->transfers);
+		struct spi_transfer *g;
 
-		if (!txd)
-			txd = data;
-
-		cdns_xspi->in_buffer = txd + 1;
-		cdns_xspi->out_buffer = txd + 1;
-
-		while (t->len) {
-
-			current_cycle_count = t->len > max_len ? max_len : t->len;
-
-			if (current_cycle_count < 10) {
-				cdns_xspi_prepare_generic(cs, txd, current_cycle_count,
-							  false, cmd_regs);
-				cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
-				if (cdns_xspi_stig_ready(cdns_xspi, true))
-					return -EIO;
-			} else {
-				cdns_xspi_prepare_generic(cs, txd, 1, true, cmd_regs);
-				cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
-				cdns_xspi_prepare_transfer(cs, 1, current_cycle_count - 1,
-							   cmd_regs);
-				cdns_xspi_trigger_command(cdns_xspi, cmd_regs);
-				if (cdns_xspi_sdma_ready(cdns_xspi, true))
-					return -EIO;
-				cdns_xspi_sdma_handle(cdns_xspi);
-				if (cdns_xspi_stig_ready(cdns_xspi, true))
-					return -EIO;
-
-				cdns_xspi->in_buffer += current_cycle_count;
-				cdns_xspi->out_buffer += current_cycle_count;
-			}
-
-			if (rxd) {
-				int j;
-
-				for (j = 0; j < current_cycle_count / 8; j++)
-					cdns_xspi_read_single_qword(cdns_xspi, &rxd);
-				cdns_xspi_finish_read(cdns_xspi, &rxd, current_cycle_count);
-			} else {
-				cdns_xspi->current_xfer_qword += current_cycle_count /
-								 XFER_QWORD_BYTECOUNT;
-				if (current_cycle_count % XFER_QWORD_BYTECOUNT)
-					cdns_xspi->current_xfer_qword++;
-
-				cdns_xspi->current_xfer_qword %= XFER_QWORD_COUNT;
-			}
-			cs_change = t->cs_change;
-			t->len -= current_cycle_count;
+		if (!cs_group_first) {
+			cs_group_first = t;
+			group_len = 0;
 		}
+		group_len += t->len;
+
+		/*
+		 * A group ends at a transfer that requests a chip-select change
+		 * or at the final transfer of the message.
+		 */
+		if (!t->cs_change && !last)
+			continue;
+
+		cs_group_last = t;
+		if (group_len) {
+			ret = cdns_xspi_xfer_group(cdns_xspi, cs, cs_group_first,
+						   cs_group_last, group_len);
+			if (ret)
+				goto done;
+			m->actual_length += group_len;
+		}
+
+		/* Honour each transfer's post-transfer delay, in order. */
+		for (g = cs_group_first;; g = list_next_entry(g, transfer_list)) {
+			spi_transfer_delay_exec(g);
+			if (g == cs_group_last)
+				break;
+		}
+
+		/*
+		 * Toggle chip select between groups when a mid-message
+		 * cs_change was requested. Leave it asserted after the final
+		 * transfer only if that transfer requested cs_change.
+		 */
+		if (t->cs_change && !last) {
+			cdns_xspi_xfer_fn_stop(cdns_xspi);
+			cdns_xspi_xfer_fn_start(cdns_xspi, cs);
+		} else if (last && !t->cs_change) {
+			cdns_xspi_xfer_fn_stop(cdns_xspi);
+		}
+
+		cs_group_first = NULL;
 	}
 
-	if (!cs_change) {
-		u32 xfer_control = readl(cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
-
-		xfer_control &= ~(XFER_RECEIVE_ENABLE |
-				  XFER_SOFT_RESET);
-		writel(xfer_control, cdns_xspi->xferbase + SPIX_XFER_FUNC_CTRL);
-		cdns_xspi->xfer_in_progress = false;
-	}
-
-	m->status = 0;
+done:
+	m->status = ret;
 	spi_finalize_current_message(host);
 
-	return 0;
+	return ret;
 }
 
 static int handle_tx_rx(struct cdns_xspi_dev *cdns_xspi, void *tx_buf,
