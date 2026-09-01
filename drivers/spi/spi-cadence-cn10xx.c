@@ -1386,10 +1386,14 @@ static int cdns_xspi_transfer_one_message(struct spi_controller *host,
 		group_len += t->len;
 
 		/*
-		 * A group ends at a transfer that requests a chip-select change
-		 * or at the final transfer of the message.
+		 * A group ends at a transfer that requests a chip-select
+		 * change, requests a post-transfer delay, or is the final
+		 * transfer of the message. Ending the group on a delay keeps
+		 * chip select asserted while the delay is honoured at the
+		 * correct point in the byte stream, preserving per-transfer
+		 * timing between sub-transfers.
 		 */
-		if (!t->cs_change && !last)
+		if (!t->cs_change && !last && !t->delay.value)
 			continue;
 
 		cs_group_last = t;
