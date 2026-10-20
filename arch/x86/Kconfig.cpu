@@ -246,8 +246,14 @@ config MATOM
 endchoice
 
 config CC_HAS_MARCH_NATIVE
-	# This flag might not be available in cross-compilers:
-	def_bool $(cc-option, -march=native)
+	# yocto: pinned off for reproducible builds. The upstream
+	# 'def_bool $(cc-option, -march=native)' is probed from the build-host
+	# compiler and varies across cross build hosts, so it (and the
+	# X86_NATIVE_CPU line it gates) is captured differently in the kernel
+	# config -- and via CONFIG_IKCONFIG into the image -- breaking
+	# reproducibility. It only gates X86_NATIVE_CPU, which is never enabled
+	# here, so pinning it off has no functional effect.
+	def_bool n
 	# LLVM 18 has an easily triggered internal compiler error in core
 	# networking code with '-march=native' on certain systems:
 	# https://github.com/llvm/llvm-project/issues/72026
@@ -255,10 +261,21 @@ config CC_HAS_MARCH_NATIVE
 	# usage warnings that only appear wth '-march=native'.
 	depends on CC_IS_GCC || CLANG_VERSION >= 190100
 
+config RUSTC_HAS_APXF
+	# The kernel isn't ready for in-kernel APX instructions. Without
+	# explicit frontend gating of APX, the backend may emit those
+	# instructions in native builds.
+	#
+	# Rust 1.88 added the `apxf` feature option, but versions before 1.93
+	# emit an `apxf` target attribute that only LLVM 23+ can interpret.
+	def_bool (RUSTC_VERSION >= 108800 && RUSTC_LLVM_MAJOR_VERSION >= 23) || \
+		 RUSTC_VERSION >= 109300
+
 config X86_NATIVE_CPU
 	bool "Build and optimize for local/native CPU"
 	depends on X86_64
 	depends on CC_HAS_MARCH_NATIVE
+	depends on !RUST || RUSTC_HAS_APXF
 	help
 	  Optimize for the current CPU used to compile the kernel.
 	  Use this option if you intend to build the kernel for your
