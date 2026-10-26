@@ -37,11 +37,11 @@
 					 PCPU_MIN_ALLOC_SHIFT)
 
 #ifdef CONFIG_RANDOM_KMALLOC_CACHES
-# if defined(CONFIG_LOCKDEP) && !defined(CONFIG_PAGE_SIZE_4KB)
+# if defined(CONFIG_LOCKDEP)
 # define PERCPU_DYNAMIC_SIZE_SHIFT      13
 # else
 # define PERCPU_DYNAMIC_SIZE_SHIFT      12
-#endif /* LOCKDEP and PAGE_SIZE > 4KiB */
+#endif /* LOCKDEP */
 #else
 #define PERCPU_DYNAMIC_SIZE_SHIFT      10
 #endif
