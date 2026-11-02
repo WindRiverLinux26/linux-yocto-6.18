@@ -22,6 +22,7 @@
 
 /* Default CPT_AF_RXC_CFG1:max_rxc_icb_cnt */
 #define CPT_DFLT_MAX_RXC_ICB_CNT  0xC0ULL
+#define CPT_CN20K_DFLT_RXC_ICB_CNT 0x12CULL
 
 #define cpt_get_eng_sts(e_min, e_max, rsp, etype)                   \
 ({                                                                  \
@@ -1505,7 +1506,7 @@ int rvu_cpt_ctx_flush(struct rvu *rvu, u16 pcifunc)
 int rvu_cpt_init(struct rvu *rvu)
 {
 	struct rvu_hwinfo *hw = rvu->hw;
-	u64 reg_val;
+	u64 reg_val, val;
 
 	/* Retrieve CPT PF number */
 	rvu->cpt_pf_num = get_cpt_pf_num(rvu);
@@ -1519,8 +1520,8 @@ int rvu_cpt_init(struct rvu *rvu)
 		 */
 		reg_val = rvu_read64(rvu, BLKADDR_CPT0, CPT_AF_RXC_CFG1);
 		reg_val &= ~MAX_RXC_ICB_CNT;
-		reg_val |= FIELD_PREP(MAX_RXC_ICB_CNT,
-				      CPT_DFLT_MAX_RXC_ICB_CNT);
+		val = is_cn20k(rvu->pdev) ? CPT_CN20K_DFLT_RXC_ICB_CNT : CPT_DFLT_MAX_RXC_ICB_CNT;
+		reg_val |= FIELD_PREP(MAX_RXC_ICB_CNT, val);
 		rvu_write64(rvu, BLKADDR_CPT0, CPT_AF_RXC_CFG1, reg_val);
 	}
 
