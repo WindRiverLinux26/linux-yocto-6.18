@@ -491,7 +491,7 @@ npc_config_kpmaction(struct rvu *rvu, int blkaddr,
 	action0.byp_count = kpuaction->bypass_count & 0x7;
 	action0.capture_ena = kpuaction->cap_ena & 1;
 	action0.parse_done = kpuaction->parse_done & 1;
-	action0.next_state = kpuaction->next_state & 0xf;
+	action0.next_state = kpuaction->next_state & 0xff;
 	action0.capture_lid = kpuaction->lid & 0x7;
 
 	/* Parser functionality will work correctly even though
@@ -504,7 +504,7 @@ npc_config_kpmaction(struct rvu *rvu, int blkaddr,
 	action0.var_len_offset = kpuaction->offset;
 	action0.var_len_mask = kpuaction->mask;
 	action0.var_len_right = kpuaction->right & 1;
-	action0.var_len_shift = kpuaction->shift & 1;
+	action0.var_len_shift = kpuaction->shift & 0x7;
 
 	if (pkind)
 		reg = NPC_AF_PKINDX_ACTION0(entry);
