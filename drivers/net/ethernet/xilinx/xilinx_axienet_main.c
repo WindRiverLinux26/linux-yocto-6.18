@@ -6016,16 +6016,7 @@ static int axienet_probe(struct platform_device *pdev)
 		axienet_set_mac_address(ndev, NULL);
 	}
 
-	spin_lock_init(&lp->rx_cr_lock);
-	spin_lock_init(&lp->tx_cr_lock);
 	spin_lock_init(&lp->rx_submit_lock);
-	INIT_WORK(&lp->rx_dim.work, axienet_rx_dim_work);
-	lp->rx_dim_enabled = true;
-	lp->rx_dim.profile_ix = 1;
-	lp->rx_dma_cr = axienet_calc_cr(lp, axienet_dim_coalesce_count_rx(lp),
-					XAXIDMA_DFT_RX_USEC);
-	lp->tx_dma_cr = axienet_calc_cr(lp, XAXIDMA_DFT_TX_THRESHOLD,
-					XAXIDMA_DFT_TX_USEC);
 
 	if (!lp->use_dmaengine) {
 #ifdef CONFIG_AXIENET_HAS_MCDMA
