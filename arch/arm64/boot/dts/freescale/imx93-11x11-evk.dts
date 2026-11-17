@@ -431,7 +431,7 @@
 			s,dcb-algorithm;
 			s,priority = <0x8>;
 			s,map-to-dma-channel = <3>;
-		}
+		};
 		queue4 {
 			snps,dcb-algorithm;
 			snps,priority = <0xf0>;
